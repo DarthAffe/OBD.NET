@@ -55,12 +55,7 @@ public sealed partial class ObdClient
 
     private async ValueTask<ObdReadings> QueryManyAsync(IEnumerable<Pid> pids, bool isAsync, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(pids);
-
-        Pid[] requested = [.. pids];
-        if (requested.Contains(null))
-            throw new ArgumentException("There is a PID that is null.", nameof(pids));
-
+        Pid[] requested = CheckPids(pids);
         Dictionary<byte, EcuMessage> answers = [];
         await EnterAsync(isAsync, cancellationToken).ConfigureAwait(false);
         try
@@ -90,10 +85,18 @@ public sealed partial class ObdClient
         }
         finally
         {
-            _turn.Release();
+            _turn.Exit();
         }
 
         return new ObdReadings(Array.AsReadOnly(requested), answers, _scale, _logger);
+    }
+
+    private static Pid[] CheckPids(IEnumerable<Pid> pids)
+    {
+        ArgumentNullException.ThrowIfNull(pids);
+
+        Pid[] result = [.. pids];
+        return result.Contains(null) ? throw new ArgumentException("There is a PID that is null.", nameof(pids)) : result;
     }
 
     // Returns null if the PID can't be combined with others.

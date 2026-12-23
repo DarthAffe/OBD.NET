@@ -97,27 +97,23 @@ static async Task ShowLiveValues(ObdClient client, IReadOnlyList<Pid> pids, Canc
 {
     Console.WriteLine("Live values, press Ctrl+C to stop:");
 
-    // Reading them together is much faster than one after the other.
     Pid[] others = [.. new Pid[] { Pids.EngineCoolantTemperature, Pids.IntakeManifoldAbsolutePressure, Pids.MassAirFlow, Pids.TransmissionGear }.Intersect(pids)];
-    Pid[] all = [Pids.EngineSpeed, Pids.VehicleSpeed, .. others];
-    while (true)
-    {
-        string line;
-        try
-        {
-            ObdReadings readings = await client.QueryManyAsync(all, cancellationToken);
-            RotationalSpeed engine = readings.Get(Pids.EngineSpeed).Value;
-            Speed speed = readings.Get(Pids.VehicleSpeed).Value;
-            line = $"{engine.RevolutionsPerMinute:0} rpm | {speed.KilometersPerHour:0} km/h";
 
-            foreach (Pid pid in others)
-                line += $" | {(readings.TryGet(pid, out Reading<object?> reading) ? Format(reading.Value) : "no answer")}";
-        }
-        catch (ObdException exception) when (exception.Error != ObdError.ConnectionLost)
+    // Without an interval the values are read as fast as possible.
+    await foreach (ObdReadings readings in client.MonitorAsync([Pids.EngineSpeed, Pids.VehicleSpeed, .. others], cancellationToken: cancellationToken))
+    {
+        // The client recovers by itself, so it is fine to just continue.
+        if (readings.Exception != null)
         {
-            // The client recovers by itself, so it is fine to just try again.
-            line = exception.Message;
+            ShowLine(readings.Exception.Message);
+            continue;
         }
+
+        string engine = readings.TryGet(Pids.EngineSpeed, out Reading<RotationalSpeed> engineSpeed) ? $"{engineSpeed.Value.RevolutionsPerMinute:0} rpm" : "no answer";
+        string speed = readings.TryGet(Pids.VehicleSpeed, out Reading<Speed> vehicleSpeed) ? $"{vehicleSpeed.Value.KilometersPerHour:0} km/h" : "no answer";
+        string line = $"{engine} | {speed}";
+        foreach (Pid pid in others)
+            line += $" | {(readings.TryGet(pid, out Reading<object?> reading) ? Format(reading.Value) : "no answer")}";
 
         ShowLine(line);
     }

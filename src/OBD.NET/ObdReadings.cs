@@ -8,7 +8,7 @@ using OBD.NET.Protocol;
 namespace OBD.NET;
 
 /// <summary>
-/// Contains the values of several PIDs that were read together with <see cref="ObdClient.QueryMany"/>.
+/// Contains the values of several PIDs that were read together with <see cref="ObdClient.QueryMany"/> or by monitoring them.
 /// </summary>
 /// <example>
 /// <code>
@@ -32,6 +32,13 @@ public sealed class ObdReadings
     /// </summary>
     public IReadOnlyList<Pid> Pids { get; }
 
+    /// <summary>
+    /// Gets the problem that has kept all values from being read, or <c>null</c> if there was none. This only happens while monitoring, because <see cref="ObdClient.QueryMany"/> throws it.
+    /// </summary>
+    public ObdException? Exception { get; }
+
+    internal bool HasValues => _answers.Count > 0;
+
     #endregion
 
     #region Constructors
@@ -44,6 +51,12 @@ public sealed class ObdReadings
         this._logger = logger;
     }
 
+    internal ObdReadings(IReadOnlyList<Pid> pids, ObdException exception, ILogger logger)
+        : this(Array.AsReadOnly([.. pids]), new Dictionary<byte, EcuMessage>(), default, logger)
+    {
+        this.Exception = exception;
+    }
+
     #endregion
 
     #region Methods
@@ -53,7 +66,7 @@ public sealed class ObdReadings
     /// </summary>
     /// <param name="pid">One of the PIDs that were asked for.</param>
     /// <returns>The value. If several ECUs have answered, it is the one of the ECU with the lowest address, which is usually the engine.</returns>
-    /// <exception cref="ObdException">The car has not sent a value, or it can't be read.</exception>
+    /// <exception cref="ObdException">The car has not sent a value, or it can't be read. If there is an <see cref="Exception"/>, this one has the same reason.</exception>
     /// <exception cref="ArgumentException">The PID was not asked for.</exception>
     public Reading<T> Get<T>(Pid<T> pid) => Get<T>(pid, pid);
 
@@ -65,7 +78,7 @@ public sealed class ObdReadings
     /// </summary>
     /// <param name="pid">One of the PIDs that were asked for.</param>
     /// <param name="reading">The value, if there is one.</param>
-    /// <returns><c>true</c> if there is a value, <c>false</c> if the car has not sent one.</returns>
+    /// <returns><c>true</c> if there is a value, <c>false</c> if the car has not sent one or there is an <see cref="Exception"/>.</returns>
     /// <exception cref="ObdException">The value can't be read.</exception>
     /// <exception cref="ArgumentException">The PID was not asked for.</exception>
     public bool TryGet<T>(Pid<T> pid, out Reading<T> reading) => TryGet<T>(pid, pid, out reading);
@@ -74,7 +87,13 @@ public sealed class ObdReadings
     public bool TryGet(Pid pid, out Reading<object?> reading) => TryGet<object?>(pid, pid, out reading);
 
     private Reading<T> Get<T>(Pid pid, IObdDecoder<T> decoder)
-        => TryGet(pid, decoder, out Reading<T> reading) ? reading : throw new ObdException(ObdError.NoData, $"The car has not sent a value for '{pid.Name}'.");
+    {
+        if (TryGet(pid, decoder, out Reading<T> reading))
+            return reading;
+
+        throw Exception == null ? new ObdException(ObdError.NoData, $"The car has not sent a value for '{pid.Name}'.")
+                                : new ObdException(Exception.Error, Exception.Message, Exception.Response, Exception);
+    }
 
     private bool TryGet<T>(Pid pid, IObdDecoder<T> decoder, out Reading<T> reading)
     {

@@ -93,7 +93,7 @@ public class AdapterSessionRecoveryTests
     {
         SimulatedAdapter adapter = CreateAdapter();
         adapter.Hold("0100");
-        TestLogger logger = new(LogLevel.Warning);
+        TestLogger logger = new(LogLevel.Debug);
         logger.Logged = name =>
         {
             if (name != "Interrupting")
@@ -110,7 +110,8 @@ public class AdapterSessionRecoveryTests
 
         // Waiting for a second prompt would end with another probe.
         Assert.AreEqual("ATI 0100 010D 010C", string.Join(' ', adapter.Commands));
-        Assert.AreEqual("CommandTimedOut Interrupting", logger.GetEvents(LogLevel.Trace));
+        Assert.AreEqual("CommandTimedOut", logger.GetEvents(LogLevel.Warning));
+        Assert.IsTrue(logger.Entries.Any(x => x.Event == "Interrupting"));
     }
 
     [TestMethod]

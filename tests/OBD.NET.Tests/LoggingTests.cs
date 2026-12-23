@@ -117,16 +117,17 @@ public class LoggingTests
     {
         SimulatedAdapter adapter = CreateAdapter();
         adapter.Hold("010C");
-        TestLogger logger = new(LogLevel.Warning);
+        TestLogger logger = new(LogLevel.Debug);
         ObdClientOptions options = new() { Logger = logger, RequestTimeout = TimeSpan.FromMilliseconds(300) };
         using ObdClient client = isAsync ? await ObdClient.ConnectAsync(adapter, options) : ObdClient.Connect(adapter, options);
 
         await Assert.ThrowsExactlyAsync<ObdException>(() => Query(client, Pids.EngineSpeed, isAsync));
-        Assert.MatchesRegex(@"^The adapter has not answered the command '010C' within \d{3,} ms\.$", logger.Entries.Single().Message);
+        Assert.MatchesRegex(@"^The adapter has not answered the command '010C' within \d{3,} ms\.$", logger.Entries.Single(x => x.Level == LogLevel.Warning).Message);
 
+        // Interrupting is not a warning, because it also happens after cancelling.
         await Query(client, Pids.VehicleSpeed, isAsync);
-        Assert.AreEqual("CommandTimedOut Interrupting", logger.GetEvents(LogLevel.Trace));
-        Assert.IsTrue(logger.Entries.All(x => x.Level == LogLevel.Warning));
+        Assert.AreEqual("CommandTimedOut", logger.GetEvents(LogLevel.Warning));
+        Assert.AreEqual(LogLevel.Debug, logger.Entries.Single(x => x.Event == "Interrupting").Level);
     }
 
     [TestMethod]

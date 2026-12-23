@@ -682,6 +682,66 @@ public class ObdClientTests
         await Dispose(client, isAsync);
     }
 
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    [Timeout(Timeout, CooperativeCancellation = false)]
+    public async Task Closes_the_connection_to_the_car_after_the_current_request(bool isAsync)
+    {
+        SimulatedAdapter adapter = CreateAdapter();
+        ObdClient client = await Connect(adapter, isAsync);
+        adapter.AnswerDelay = () => TimeSpan.FromMilliseconds(100);
+
+        Task<Reading<Speed>> request = Task.Run(() => Query(client, Pids.VehicleSpeed, isAsync));
+        await WaitForCommand(adapter, "010D");
+        await Dispose(client, isAsync);
+
+        Assert.AreEqual(50, (await request).Value.KilometersPerHour);
+        Assert.AreEqual("010D ATPC", string.Join(' ', adapter.Commands.TakeLast(2)));
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    [Timeout(Timeout, CooperativeCancellation = false)]
+    public async Task Closes_the_connection_to_the_car_after_a_cancelled_request(bool isAsync)
+    {
+        SimulatedAdapter adapter = CreateAdapter();
+        adapter.Hold("010D");
+        ObdClient client = await Connect(adapter, isAsync);
+
+        using CancellationTokenSource source = new();
+        Task request = Task.Run(async () => _ = isAsync ? await client.QueryAsync(Pids.VehicleSpeed, source.Token) : client.Query(Pids.VehicleSpeed, source.Token));
+        await WaitForCommand(adapter, "010D");
+        await source.CancelAsync();
+        await Assert.ThrowsAsync<OperationCanceledException>(() => request);
+        await Dispose(client, isAsync);
+
+        Assert.AreEqual("ATPC", adapter.Commands[^1]);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    [Timeout(Timeout, CooperativeCancellation = false)]
+    public async Task Ends_queries_with_several_requests_when_it_is_disposed(bool isAsync)
+    {
+        SimulatedAdapter adapter = CreateAdapter();
+        ObdClient client = await Connect(adapter, isAsync);
+        client.GetSupportedPids();
+        adapter.AnswerDelay = () => TimeSpan.FromMilliseconds(100);
+        int count = adapter.Commands.Count;
+
+        // There is no answer to the combined request, so each one would be asked for separately.
+        Pid[] pids = [Pids.VehicleSpeed, Pids.EngineSpeed];
+        Task request = Task.Run(async () => _ = isAsync ? await client.QueryManyAsync(pids) : client.QueryMany(pids));
+        await WaitForCommand(adapter, "010C0D");
+        await Dispose(client, isAsync);
+
+        await Assert.ThrowsExactlyAsync<ObjectDisposedException>(() => request);
+        Assert.AreEqual("010C0D ATPC", string.Join(' ', adapter.Commands.Skip(count)));
+    }
+
     #endregion
 
     #region Methods - Options

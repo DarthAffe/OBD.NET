@@ -198,13 +198,6 @@ public class AnswerCountTests
 
     #region Classes
 
-    private sealed class ManualTimeProvider : TimeProvider
-    {
-        public TimeSpan Elapsed { get; set; }
-        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
-        public override long GetTimestamp() => Elapsed.Ticks;
-    }
-
     // Needs no memory itself, unlike the simulated adapter.
     private sealed class RecordedConnection : ObdConnection
     {

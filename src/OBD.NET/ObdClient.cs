@@ -66,7 +66,7 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
     private readonly string _connectionName;
 
     // Protects everything below. It is held for the whole duration of a request, including setting up the adapter.
-    private readonly SemaphoreSlim _turn = new(1, 1);
+    private readonly TurnQueue _turn = new();
     private readonly bool[] _isSupported = new bool[PidCount];
     private int _nextSupportedBlock;
     private Pid[]? _supportedPids;
@@ -75,7 +75,7 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
     private bool _canLimitAnswers = true;
     private bool _needsSetup = true;
     private bool _canDetectRestart;
-    private bool _isIdle;
+    private bool _isResponding;
 
     private volatile bool _isDisposed;
 
@@ -275,7 +275,7 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
         }
         finally
         {
-            _turn.Release();
+            _turn.Exit();
         }
     }
 
@@ -357,7 +357,7 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
         }
         finally
         {
-            _turn.Release();
+            _turn.Exit();
         }
     }
 
@@ -400,6 +400,9 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
     {
         for (int i = 0; i < 2; i++)
         {
+            // Ends queries that have waited for their turn or need several requests.
+            ObjectDisposedException.ThrowIf(_isDisposed, this);
+
             if (_needsSetup)
                 await SetUpAsync(isAsync, cancellationToken).ConfigureAwait(false);
 
@@ -448,11 +451,20 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
 
     private async ValueTask<ReadOnlyMemory<byte>> SendAsync(byte[] command, TimeSpan timeout, bool isAsync, CancellationToken cancellationToken)
     {
-        _isIdle = false;
-        ReadOnlyMemory<byte> answer = isAsync ? await _session.SendAsync(command, timeout, cancellationToken).ConfigureAwait(false)
-                                              : _session.Send(command, timeout, cancellationToken);
-        _isIdle = true;
-        return answer;
+        _isResponding = false;
+        try
+        {
+            ReadOnlyMemory<byte> answer = isAsync ? await _session.SendAsync(command, timeout, cancellationToken).ConfigureAwait(false)
+                                                  : _session.Send(command, timeout, cancellationToken);
+            _isResponding = true;
+            return answer;
+        }
+        catch (OperationCanceledException)
+        {
+            // It was the app that has stopped waiting, so there is no reason to think that something is wrong with the adapter.
+            _isResponding = true;
+            throw;
+        }
     }
 
     private async ValueTask EnterAsync(bool isAsync, CancellationToken cancellationToken)
@@ -460,9 +472,9 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
         ObjectDisposedException.ThrowIf(_isDisposed, this);
 
         if (isAsync)
-            await _turn.WaitAsync(cancellationToken).ConfigureAwait(false);
+            await _turn.EnterAsync(Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false);
         else
-            _turn.Wait(cancellationToken);
+            _turn.Enter(Timeout.InfiniteTimeSpan, cancellationToken);
     }
 
     private ObdResponse Parse(ReadOnlyMemory<byte> answer) => Protocol switch
@@ -503,12 +515,12 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
     #region Methods - Closing
 
     /// <summary>
-    /// Closes the connection. Requests that are still waiting fail with an <see cref="ObjectDisposedException"/>.
+    /// Closes the connection. Queries that are still waiting fail with an <see cref="ObjectDisposedException"/>. Only the current request gets a second to end properly.
     /// </summary>
     public void Dispose() => GetResult(DisposeAsync(false));
 
     /// <summary>
-    /// Closes the connection without blocking. Requests that are still waiting fail with an <see cref="ObjectDisposedException"/>.
+    /// Closes the connection without blocking. Queries that are still waiting fail with an <see cref="ObjectDisposedException"/>. Only the current request gets a second to end properly.
     /// </summary>
     /// <returns>A task that ends when the connection is closed.</returns>
     public async ValueTask DisposeAsync() => await DisposeAsync(true).ConfigureAwait(false);
@@ -520,21 +532,25 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
 
         _isDisposed = true;
 
-        // Otherwise the adapter would keep the connection to the car alive. If it is busy or doesn't respond, it isn't worth waiting for.
-        if (_turn.Wait(0))
+        // Otherwise the adapter would keep the connection to the car alive. If it doesn't respond, it isn't worth waiting for.
+        if (isAsync ? await _turn.EnterAsync(CloseTimeout).ConfigureAwait(false) : _turn.Enter(CloseTimeout))
         {
             try
             {
-                if (_isIdle)
-                    await SendAsync(CloseCommand, CloseTimeout, isAsync, CancellationToken.None).ConfigureAwait(false);
+                if (_isResponding)
+                {
+                    // The adapter could still be busy with a cancelled request.
+                    using CancellationTokenSource timeout = new(CloseTimeout);
+                    await SendAsync(CloseCommand, CloseTimeout, isAsync, timeout.Token).ConfigureAwait(false);
+                }
             }
-            catch (Exception exception) when (exception is ObdException or ObjectDisposedException)
+            catch (Exception exception) when (exception is ObdException or ObjectDisposedException or OperationCanceledException)
             {
                 // The connection is closed either way.
             }
             finally
             {
-                _turn.Release();
+                _turn.Exit();
             }
         }
 

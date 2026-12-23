@@ -43,7 +43,7 @@ internal static partial class ObdLog
             CommandTimedOut(logger, Encoding.ASCII.GetString(command), elapsedMilliseconds);
     }
 
-    [LoggerMessage(11, LogLevel.Warning, "The last command has no answer yet. Interrupting the adapter.")]
+    [LoggerMessage(11, LogLevel.Debug, "The last command has no answer yet. Interrupting the adapter.")]
     public static partial void Interrupting(ILogger logger);
 
     [LoggerMessage(12, LogLevel.Warning, "The adapter has restarted. Setting it up again.")]
@@ -76,6 +76,13 @@ internal static partial class ObdLog
 
     [LoggerMessage(24, LogLevel.Debug, "The answer to '{Name}' contains no usable value for {Count} of the PIDs. Asking for them separately.")]
     public static partial void CombinedAnswerIncomplete(ILogger logger, string name, int count);
+
+    #endregion
+
+    #region Methods - Monitoring
+
+    [LoggerMessage(40, LogLevel.Error, "A handler of the event ObdMonitor.Updated has thrown an exception.")]
+    public static partial void HandlerFailed(ILogger logger, Exception exception);
 
     #endregion
 
