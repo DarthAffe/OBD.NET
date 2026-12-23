@@ -12,6 +12,7 @@ using OBD.NET.Commands;
 using OBD.NET.ConsoleSample;
 using OBD.NET.Serial;
 using OBD.NET.Units;
+using OBD.NET.Values;
 
 // Reads everything the car supports once and then shows some live values.
 // Everything is read-only. The log contains the unchanged data of the car, so look through it before you share it.
@@ -56,6 +57,7 @@ try
 
     IReadOnlyList<Pid> pids = await client.GetSupportedPidsAsync(stop.Token);
     await ShowAllValues(client, pids, stop.Token);
+    await ShowTroubleCodes(client, stop.Token);
     await ShowLiveValues(client, pids, stop.Token);
     return 0;
 }
@@ -88,6 +90,27 @@ static async Task ShowAllValues(ObdClient client, IReadOnlyList<Pid> pids, Cance
     Console.WriteLine($"The car supports {pids.Count} PIDs:");
     foreach (Pid pid in pids)
         Console.WriteLine($"  {pid.Id:X2}  {pid.Name}: {await ReadValue(client, pid, cancellationToken)}");
+
+    Console.WriteLine();
+}
+
+static async Task ShowTroubleCodes(ObdClient client, CancellationToken cancellationToken)
+{
+    foreach (TroubleCodeKind kind in Enum.GetValues<TroubleCodeKind>())
+    {
+        string text;
+        try
+        {
+            IReadOnlyList<Reading<TroubleCode>> codes = await client.ReadTroubleCodesAsync(kind, cancellationToken);
+            text = codes.Count == 0 ? "none" : string.Join(", ", codes.Select(x => $"{x.Value} (ECU {x.Ecu:X})"));
+        }
+        catch (ObdException exception) when (exception.Error != ObdError.ConnectionLost)
+        {
+            text = exception.Error == ObdError.NoData ? "no answer" : $"failed ({exception.Error})";
+        }
+
+        Console.WriteLine($"{kind} trouble codes: {text}");
+    }
 
     Console.WriteLine();
 }

@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using OBD.NET.Protocol;
+using OBD.NET.Tests.Simulation;
 
 namespace OBD.NET.Tests.Protocol;
 
@@ -255,21 +256,7 @@ public class SerialResponseTests
 
     private static string Format(IEnumerable<EcuMessage> messages) => string.Join(' ', messages.Select(x => $"{x.Ecu:X}:{Convert.ToHexString(x.Data.Span)}"));
 
-    private static string AddChecksum(bool isJ1850, string message)
-    {
-        byte[] bytes = Convert.FromHexString(message.Replace(" ", string.Empty));
-        int checksum = isJ1850 ? 0xFF : bytes.Sum(x => x) & 0xFF;
-        if (isJ1850)
-        {
-            // Works bit by bit, to be independent of the implementation in the library.
-            foreach (bool bit in bytes.SelectMany(x => Enumerable.Range(0, 8).Select(i => ((x >> (7 - i)) & 1) != 0)))
-                checksum = ((checksum << 1) & 0xFF) ^ (((checksum & 0x80) != 0) != bit ? 0x1D : 0);
-
-            checksum ^= 0xFF;
-        }
-
-        return $"{message} {checksum:X2}";
-    }
+    private static string AddChecksum(bool isJ1850, string message) => MessageChecksum.Add(message, isJ1850);
 
     #endregion
 }

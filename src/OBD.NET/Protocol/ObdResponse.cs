@@ -19,6 +19,9 @@ internal sealed class ObdResponse(IReadOnlyList<EcuMessage> messages, ObdError? 
     public const byte NegativeResponse = 0x7F;
     public const byte ResponsePending = 0x78;
 
+    private const byte ServiceNotSupported = 0x11;
+    private const byte FunctionNotSupported = 0x12;
+
     private const byte PositiveResponseOffset = 0x40;
 
     #endregion
@@ -61,7 +64,7 @@ internal sealed class ObdResponse(IReadOnlyList<EcuMessage> messages, ObdError? 
             ReadOnlySpan<byte> data = message.Data.Span;
             if ((data[0] == service + PositiveResponseOffset) && data[1..].StartsWith(parameters))
                 answers.Add(message with { Data = message.Data[(1 + parameters.Length)..] });
-            else if ((data.Length >= 3) && (data[0] == NegativeResponse) && (data[1] == service))
+            else if (IsRejection(data, service))
                 rejection ??= message;
         }
 
@@ -72,9 +75,31 @@ internal sealed class ObdResponse(IReadOnlyList<EcuMessage> messages, ObdError? 
             throw CreateException(error, GetDescription(error));
 
         if (rejection is EcuMessage rejected)
-            throw CreateException(ObdError.Rejected, $"The ECU {rejected.Ecu:X} has rejected the request with the code 0x{rejected.Data.Span[^1]:X2}."); // J1850 repeats the request before the code.
+            throw CreateRejectedException(rejected);
 
         throw CreateException(ObdError.UnexpectedResponse, GetDescription(ObdError.UnexpectedResponse));
+    }
+
+    /// <summary>
+    /// Returns the messages that answer a request, but only if no ECU is missing.
+    /// </summary>
+    /// <param name="service">The requested service.</param>
+    /// <param name="parameters">The bytes that were sent after the service.</param>
+    /// <returns>At least one message.</returns>
+    /// <exception cref="ObdException">There is no answer to the request, or at least one ECU has not answered properly.</exception>
+    public IReadOnlyList<EcuMessage> GetCompleteAnswers(byte service, ReadOnlySpan<byte> parameters)
+    {
+        if (Error is ObdError error)
+            throw CreateException(error, GetDescription(error));
+
+        IReadOnlyList<EcuMessage> answers = GetAnswers(service, parameters);
+
+        // An ECU without the service has nothing to tell. All other reasons mean that something is missing.
+        foreach (EcuMessage message in Messages)
+            if (IsRejection(message.Data.Span, service) && (message.Data.Span[^1] is not (ServiceNotSupported or FunctionNotSupported)) && !HasAnswer(answers, message.Ecu))
+                throw CreateRejectedException(message);
+
+        return answers;
     }
 
     /// <summary>
@@ -85,6 +110,21 @@ internal sealed class ObdResponse(IReadOnlyList<EcuMessage> messages, ObdError? 
     /// <returns><c>true</c> if the first PID of the message was requested.</returns>
     public static bool IsPidAnswer(ReadOnlySpan<byte> message, ObdCommand command)
         => (message.Length >= 2) && (message[0] == command.Service + PositiveResponseOffset) && command.Parameters.Contains(message[1]);
+
+    private static bool IsRejection(ReadOnlySpan<byte> data, byte service) => (data.Length >= 3) && (data[0] == NegativeResponse) && (data[1] == service);
+
+    private static bool HasAnswer(IReadOnlyList<EcuMessage> answers, uint ecu)
+    {
+        foreach (EcuMessage answer in answers)
+            if (answer.Ecu == ecu)
+                return true;
+
+        return false;
+    }
+
+    // J1850 repeats the request before the code, so the code is always the last byte.
+    private ObdException CreateRejectedException(EcuMessage message)
+        => CreateException(ObdError.Rejected, $"The ECU {message.Ecu:X} has rejected the request with the code 0x{message.Data.Span[^1]:X2}.");
 
     private ObdException CreateException(ObdError error, string message) => new(error, message, text.IsEmpty ? null : Encoding.Latin1.GetString(text.Span));
 

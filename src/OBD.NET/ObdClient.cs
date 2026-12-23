@@ -481,11 +481,11 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
         throw new ObdException(ObdError.AdapterReset, "The adapter keeps restarting. Check its power supply.");
     }
 
-    private IReadOnlyList<EcuMessage> GetAnswers(ObdResponse response, ObdCommand command)
+    private IReadOnlyList<EcuMessage> GetAnswers(ObdResponse response, ObdCommand command, bool hasToBeComplete = false)
     {
         try
         {
-            return response.GetAnswers(command.Service, command.Parameters);
+            return hasToBeComplete ? response.GetCompleteAnswers(command.Service, command.Parameters) : response.GetAnswers(command.Service, command.Parameters);
         }
         catch (ObdException exception)
         {
