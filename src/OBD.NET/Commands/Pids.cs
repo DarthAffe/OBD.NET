@@ -26,7 +26,7 @@ public static partial class Pids
         });
 
     private static Pid<Percentage> CreatePercentage(byte id, string name)
-        => new(id, name, 1, d => Percentage.FromPercent(d[0] * 100 / 255.0))
+        => new(id, name, 1, d => DecodePercentage(d[0]))
         {
             Range = new(Percentage.FromPercent(0), Percentage.FromPercent(100))
         };
@@ -38,7 +38,7 @@ public static partial class Pids
         };
 
     private static Pid<Temperature> CreateTemperature(byte id, string name)
-        => new(id, name, 1, d => Temperature.FromCelsius(d[0] - 40))
+        => new(id, name, 1, d => DecodeTemperature(d[0]))
         {
             Range = new(Temperature.FromCelsius(-40), Temperature.FromCelsius(215))
         };
@@ -77,7 +77,11 @@ public static partial class Pids
     private static Pid<WideRangeOxygenSensorCurrent> CreateWideRangeOxygenSensorCurrent(byte id, string name)
         => new(id, name, 4, d => new WideRangeOxygenSensorCurrent(DecodeLambda(d.UInt16(0)), Current.FromMilliamperes((d.UInt16(2) / 256.0) - 128)));
 
+    private static Percentage DecodePercentage(byte value) => Percentage.FromPercent(value * 100 / 255.0);
+
     private static Percentage DecodeSignedPercentage(byte value) => Percentage.FromPercent((value / 1.28) - 100);
+
+    private static Temperature DecodeTemperature(byte value) => Temperature.FromCelsius(value - 40);
 
     private static double DecodeLambda(ushort value) => value * 2 / 65536.0;
 
