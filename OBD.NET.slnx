@@ -6,6 +6,7 @@
     <File Path="README.md" />
   </Folder>
   <Folder Name="/src/">
+    <Project Path="src/OBD.NET.Serial/OBD.NET.Serial.csproj" />
     <Project Path="src/OBD.NET/OBD.NET.csproj" />
   </Folder>
   <Folder Name="/tests/">
