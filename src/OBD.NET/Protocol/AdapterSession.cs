@@ -63,6 +63,11 @@ internal sealed class AdapterSession : IDisposable, IAsyncDisposable
     private Exception? _error;
     private bool _isDisposed;
 
+    /// <summary>
+    /// Gets a value indicating whether the adapter has repeated the last command. If the echo was turned off, this means that the adapter has restarted and lost its settings.
+    /// </summary>
+    public bool HasEchoed { get; private set; }
+
     private SessionState State
     {
         get
@@ -153,11 +158,12 @@ internal sealed class AdapterSession : IDisposable, IAsyncDisposable
         return [.. command, CarriageReturn];
     }
 
-    private static ReadOnlyMemory<byte> GetAnswer(ExchangeResult result, ReadOnlySpan<byte> request)
+    private ReadOnlyMemory<byte> GetAnswer(ExchangeResult result, ReadOnlySpan<byte> request)
     {
         // The echo of an interrupt can precede the one of the command.
         ReadOnlyMemory<byte> answer = result.Data.TrimStart((byte)' ');
-        if (answer.Span.StartsWith(request))
+        HasEchoed = answer.Span.StartsWith(request);
+        if (HasEchoed)
             answer = answer[request.Length..];
 
         return result.IsComplete ? answer : throw CreateTimeoutException($"The adapter has not answered the command '{Encoding.ASCII.GetString(request[..^1])}' in time.", answer);
@@ -166,6 +172,11 @@ internal sealed class AdapterSession : IDisposable, IAsyncDisposable
     #endregion
 
     #region Methods - Synchronization
+
+    /// <summary>
+    /// Makes the next request check that the adapter is idle. Use this if an answer doesn't fit, because the real one could still arrive.
+    /// </summary>
+    public void RequireSynchronization() => State = SessionState.Unknown;
 
     // Makes sure that the next prompt belongs to the next command.
     private void Synchronize(CancellationToken cancellationToken)
@@ -457,7 +468,7 @@ internal sealed class AdapterSession : IDisposable, IAsyncDisposable
     private Exception CreateClosedException()
     {
         lock (_lock)
-            return _isDisposed ? new ObjectDisposedException(nameof(AdapterSession)) : new ObdException(ObdError.ConnectionLost, "The connection to the adapter is lost.", innerException: _error);
+            return _isDisposed ? new ObjectDisposedException(typeof(ObdClient).FullName) : new ObdException(ObdError.ConnectionLost, "The connection to the adapter is lost.", innerException: _error);
     }
 
     private static ObdException CreateTimeoutException(string message, ReadOnlyMemory<byte> received)

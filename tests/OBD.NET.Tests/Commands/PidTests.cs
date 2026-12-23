@@ -57,7 +57,7 @@ public class PidTests
 
     [TestMethod]
     public void Rejects_a_missing_decode_function()
-        => Assert.ThrowsExactly<ArgumentNullException>(() => new Pid<int>(0xE1, "Test", 1, null!));
+        => Assert.ThrowsExactly<ArgumentNullException>(() => new Pid<int>(0xE1, "Test", 1, (Func<ObdData, int>)null!));
 
     #endregion
 }

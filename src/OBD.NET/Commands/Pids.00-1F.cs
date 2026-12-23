@@ -60,7 +60,7 @@ public static partial class Pids
     /// <summary>
     /// PID 0B: The absolute pressure in the intake manifold.
     /// </summary>
-    public static readonly Pid<Pressure> IntakeManifoldAbsolutePressure = new(0x0B, "Intake manifold absolute pressure", 1, d => Pressure.FromKilopascals(d[0]))
+    public static readonly Pid<Pressure> IntakeManifoldAbsolutePressure = new(0x0B, "Intake manifold absolute pressure", 1, (d, scale) => scale.Sensors.IntakeManifoldAbsolutePressure is Pressure maximum ? Pressure.FromKilopascals(d[0] * maximum.Kilopascals / 255) : Pressure.FromKilopascals(d[0]))
     {
         Range = new(Pressure.FromKilopascals(0), Pressure.FromKilopascals(255))
     };
@@ -97,7 +97,7 @@ public static partial class Pids
     /// <summary>
     /// PID 10: The amount of air measured by the mass air flow sensor (MAF).
     /// </summary>
-    public static readonly Pid<MassFlow> MassAirFlow = new(0x10, "Mass air flow", 2, d => MassFlow.FromGramsPerSecond(d.UInt16(0) / 100.0))
+    public static readonly Pid<MassFlow> MassAirFlow = new(0x10, "Mass air flow", 2, (d, scale) => scale.MassAirFlow is MassFlow maximum ? MassFlow.FromGramsPerSecond(d.UInt16(0) * maximum.GramsPerSecond / 65535) : MassFlow.FromGramsPerSecond(d.UInt16(0) / 100.0))
     {
         Range = new(MassFlow.FromGramsPerSecond(0), MassFlow.FromGramsPerSecond(655.35))
     };

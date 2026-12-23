@@ -1,11 +1,12 @@
 using System;
+using System.Text;
 
 namespace OBD.NET.Commands;
 
 /// <summary>
 /// Represents a request that can be sent to the car. Use <see cref="ObdCommand{T}"/> to define own commands and <see cref="Pid{T}"/> to define own PIDs.
 /// </summary>
-public abstract class ObdCommand
+public abstract class ObdCommand : IObdDecoder<object?>
 {
     #region Properties & Fields
 
@@ -30,6 +31,11 @@ public abstract class ObdCommand
     /// </summary>
     public int? Length { get; }
 
+    /// <summary>
+    /// Gets the text that is sent to the adapter.
+    /// </summary>
+    internal byte[] Request { get; }
+
     #endregion
 
     #region Constructors
@@ -44,6 +50,7 @@ public abstract class ObdCommand
         this._parameters = parameters.ToArray();
         this.Name = name;
         this.Length = length;
+        this.Request = Encoding.ASCII.GetBytes($"{service:X2}{Convert.ToHexString(parameters)}");
     }
 
     #endregion
@@ -61,6 +68,10 @@ public abstract class ObdCommand
         return new ObdData(data[..length]);
     }
 
+    object? IObdDecoder<object?>.Decode(ReadOnlySpan<byte> data, SensorScale scale) => DecodeObject(data, scale);
+
+    private protected abstract object? DecodeObject(ReadOnlySpan<byte> data, SensorScale scale);
+
     /// <summary>
     /// Returns the name of the command.
     /// </summary>
@@ -74,7 +85,7 @@ public abstract class ObdCommand
 /// Represents a request that can be sent to the car and knows how to read the response.
 /// </summary>
 /// <typeparam name="T">The type of the value in the response.</typeparam>
-public sealed class ObdCommand<T> : ObdCommand
+public sealed class ObdCommand<T> : ObdCommand, IObdDecoder<T>
 {
     #region Properties & Fields
 
@@ -111,6 +122,10 @@ public sealed class ObdCommand<T> : ObdCommand
     /// <returns>The value.</returns>
     /// <exception cref="ArgumentException">There are fewer bytes than <see cref="ObdCommand.Length"/>.</exception>
     public T Decode(ReadOnlySpan<byte> data) => _decode(GetData(data));
+
+    T IObdDecoder<T>.Decode(ReadOnlySpan<byte> data, SensorScale scale) => Decode(data);
+
+    private protected override object? DecodeObject(ReadOnlySpan<byte> data, SensorScale scale) => Decode(data);
 
     #endregion
 }

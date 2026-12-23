@@ -26,6 +26,7 @@ internal sealed class SimulatedAdapter : ObdConnection
 
     private readonly Lock _lock = new();
     private readonly Dictionary<string, string[]> _answers = [];
+    private readonly Dictionary<string, string[]> _singleAnswers = [];
     private readonly HashSet<string> _heldCommands = [];
     private readonly HashSet<string> _lostCommands = [];
     private readonly List<string> _commands = [];
@@ -34,11 +35,22 @@ internal sealed class SimulatedAdapter : ObdConnection
     private SimulatedStream? _stream;
     private bool _isEchoOn = true;
     private bool _isLinefeedOn;
+    private bool _areHeadersMissing;
     private bool _isBusy;
     private int _executionCount;
     private int _receivedCount;
 
     public override string Name => "Simulator";
+
+    /// <summary>
+    /// Gets or sets the answer to ATDPN.
+    /// </summary>
+    public string Protocol { get; set; } = "A6";
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the echo can't be turned off.
+    /// </summary>
+    public bool AlwaysEchoes { get; set; }
 
     /// <summary>
     /// Gets or sets how many bytes a single read returns at most, to simulate answers that arrive in small pieces.
@@ -129,6 +141,29 @@ internal sealed class SimulatedAdapter : ObdConnection
     {
         lock (_lock)
             _answers[Normalize(command)] = lines;
+    }
+
+    /// <summary>
+    /// Sets the lines the adapter answers a command with, but only for the next time.
+    /// </summary>
+    public void RespondOnce(string command, params string[] lines)
+    {
+        lock (_lock)
+            _singleAnswers[Normalize(command)] = lines;
+    }
+
+    /// <summary>
+    /// Behaves as if the power was gone for a moment. All settings are lost, so there are also no headers until they are turned on again.
+    /// </summary>
+    public void Restart(string? banner)
+    {
+        lock (_lock)
+        {
+            Reset();
+            _areHeadersMissing = true;
+            if (banner != null)
+                Send($"\r\r{banner}\r\r>");
+        }
     }
 
     /// <summary>
@@ -266,8 +301,8 @@ internal sealed class SimulatedAdapter : ObdConnection
     {
         string[]? answer = command.StartsWith("AT", StringComparison.Ordinal) ? ExecuteSetting(command[2..]) : null;
 
-        if (_answers.TryGetValue(command, out string[]? lines))
-            return lines;
+        if (_singleAnswers.Remove(command, out string[]? lines) || _answers.TryGetValue(command, out lines))
+            return _areHeadersMissing ? [.. lines.Select(x => x.StartsWith("7E", StringComparison.Ordinal) ? x[7..] : x)] : lines;
 
         if (answer != null)
             return answer;
@@ -291,14 +326,21 @@ internal sealed class SimulatedAdapter : ObdConnection
                 return [Version];
 
             case "E0" or "E1":
-                _isEchoOn = setting == "E1";
+                _isEchoOn = AlwaysEchoes || (setting == "E1");
                 return ["OK"];
 
             case "L0" or "L1":
                 _isLinefeedOn = setting == "L1";
                 return ["OK"];
 
-            case "H0" or "H1" or "S0" or "S1" or "M0" or "M1" or "AL" or "PC" or "AT0" or "AT1" or "AT2":
+            case "DPN":
+                return [Protocol];
+
+            case "H1":
+                _areHeadersMissing = false;
+                return ["OK"];
+
+            case "H0" or "D0" or "D1" or "S0" or "S1" or "M0" or "M1" or "AL" or "PC" or "AT0" or "AT1" or "AT2":
                 return ["OK"];
 
             default:

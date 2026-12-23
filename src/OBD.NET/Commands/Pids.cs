@@ -81,10 +81,19 @@ public static partial class Pids
         => new(id, name, 2, d => new OxygenSensorVoltage(Voltage.FromVolts(d[0] / 200.0), d[1] == 0xFF ? null : DecodeSignedPercentage(d[1])));
 
     private static Pid<WideRangeOxygenSensorVoltage> CreateWideRangeOxygenSensorVoltage(byte id, string name)
-        => new(id, name, 4, d => new WideRangeOxygenSensorVoltage(DecodeLambda(d.UInt16(0)), Voltage.FromVolts(d.UInt16(2) * 8 / 65536.0)));
+        => new(id, name, 4, (d, scale) =>
+        {
+            double voltage = scale.Sensors.OxygenSensorVoltage is Voltage maximum ? d.UInt16(2) * maximum.Volts / 65535 : d.UInt16(2) * 8 / 65536.0;
+            return new WideRangeOxygenSensorVoltage(DecodeLambda(d.UInt16(0), scale), Voltage.FromVolts(voltage));
+        });
 
     private static Pid<WideRangeOxygenSensorCurrent> CreateWideRangeOxygenSensorCurrent(byte id, string name)
-        => new(id, name, 4, d => new WideRangeOxygenSensorCurrent(DecodeLambda(d.UInt16(0)), Current.FromMilliamperes((d.UInt16(2) / 256.0) - 128)));
+        => new(id, name, 4, (d, scale) =>
+        {
+            // 0x8000 is always zero.
+            double maximum = scale.Sensors.OxygenSensorCurrent?.Milliamperes ?? 128;
+            return new WideRangeOxygenSensorCurrent(DecodeLambda(d.UInt16(0), scale), Current.FromMilliamperes((d.UInt16(2) - 32768) * maximum / 32768));
+        });
 
     private static Percentage DecodePercentage(byte value) => Percentage.FromPercent(value * 100 / 255.0);
 
@@ -97,6 +106,8 @@ public static partial class Pids
     private static Temperature DecodeHighTemperature(ushort value) => Temperature.FromCelsius((value / 10.0) - 40);
 
     private static double DecodeLambda(ushort value) => value * 2 / 65536.0;
+
+    private static double DecodeLambda(ushort value, SensorScale scale) => scale.Sensors.Lambda is double maximum ? value * maximum / 65535.0 : DecodeLambda(value);
 
     // The first byte tells which of the values the car supports. The methods starting with Read return null for the others.
 
