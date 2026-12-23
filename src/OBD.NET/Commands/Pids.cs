@@ -30,8 +30,8 @@ public static partial class Pids
             Range = new(Percentage.FromPercent(0), Percentage.FromPercent(100))
         };
 
-    private static Pid<Percentage> CreateFuelTrim(byte id, string name)
-        => new(id, name, 1, d => DecodeFuelTrim(d[0]))
+    private static Pid<Percentage> CreateSignedPercentage(byte id, string name)
+        => new(id, name, 1, d => DecodeSignedPercentage(d[0]))
         {
             Range = new(Percentage.FromPercent(-100), Percentage.FromPercent(99.21875))
         };
@@ -42,10 +42,30 @@ public static partial class Pids
             Range = new(Temperature.FromCelsius(-40), Temperature.FromCelsius(215))
         };
 
-    private static Pid<OxygenSensorVoltage> CreateOxygenSensorVoltage(byte id, string name)
-        => new(id, name, 2, d => new OxygenSensorVoltage(Voltage.FromVolts(d[0] / 200.0), d[1] == 0xFF ? null : DecodeFuelTrim(d[1])));
+    private static Pid<Temperature> CreateCatalystTemperature(byte id, string name)
+        => new(id, name, 2, d => Temperature.FromCelsius((d.UInt16(0) / 10.0) - 40))
+        {
+            Range = new(Temperature.FromCelsius(-40), Temperature.FromCelsius(6513.5))
+        };
 
-    private static Percentage DecodeFuelTrim(byte value) => Percentage.FromPercent((value / 1.28) - 100);
+    private static Pid<Distance> CreateDistance(byte id, string name)
+        => new(id, name, 2, d => Distance.FromKilometers(d.UInt16(0)))
+        {
+            Range = new(Distance.FromKilometers(0), Distance.FromKilometers(65535))
+        };
+
+    private static Pid<OxygenSensorVoltage> CreateOxygenSensorVoltage(byte id, string name)
+        => new(id, name, 2, d => new OxygenSensorVoltage(Voltage.FromVolts(d[0] / 200.0), d[1] == 0xFF ? null : DecodeSignedPercentage(d[1])));
+
+    private static Pid<WideRangeOxygenSensorVoltage> CreateWideRangeOxygenSensorVoltage(byte id, string name)
+        => new(id, name, 4, d => new WideRangeOxygenSensorVoltage(DecodeLambda(d.UInt16(0)), Voltage.FromVolts(d.UInt16(2) * 8 / 65536.0)));
+
+    private static Pid<WideRangeOxygenSensorCurrent> CreateWideRangeOxygenSensorCurrent(byte id, string name)
+        => new(id, name, 4, d => new WideRangeOxygenSensorCurrent(DecodeLambda(d.UInt16(0)), Current.FromMilliamperes((d.UInt16(2) / 256.0) - 128)));
+
+    private static Percentage DecodeSignedPercentage(byte value) => Percentage.FromPercent((value / 1.28) - 100);
+
+    private static double DecodeLambda(ushort value) => value * 2 / 65536.0;
 
     #endregion
 }

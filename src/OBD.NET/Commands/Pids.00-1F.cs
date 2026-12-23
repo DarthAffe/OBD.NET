@@ -32,22 +32,22 @@ public static partial class Pids
     /// <summary>
     /// PID 06: The short term fuel trim of bank 1. Negative values reduce the amount of fuel, positive ones increase it.
     /// </summary>
-    public static readonly Pid<Percentage> ShortTermFuelTrimBank1 = CreateFuelTrim(0x06, "Short term fuel trim bank 1");
+    public static readonly Pid<Percentage> ShortTermFuelTrimBank1 = CreateSignedPercentage(0x06, "Short term fuel trim bank 1");
 
     /// <summary>
     /// PID 07: The long term fuel trim of bank 1. Negative values reduce the amount of fuel, positive ones increase it.
     /// </summary>
-    public static readonly Pid<Percentage> LongTermFuelTrimBank1 = CreateFuelTrim(0x07, "Long term fuel trim bank 1");
+    public static readonly Pid<Percentage> LongTermFuelTrimBank1 = CreateSignedPercentage(0x07, "Long term fuel trim bank 1");
 
     /// <summary>
     /// PID 08: The short term fuel trim of bank 2. Negative values reduce the amount of fuel, positive ones increase it.
     /// </summary>
-    public static readonly Pid<Percentage> ShortTermFuelTrimBank2 = CreateFuelTrim(0x08, "Short term fuel trim bank 2");
+    public static readonly Pid<Percentage> ShortTermFuelTrimBank2 = CreateSignedPercentage(0x08, "Short term fuel trim bank 2");
 
     /// <summary>
     /// PID 09: The long term fuel trim of bank 2. Negative values reduce the amount of fuel, positive ones increase it.
     /// </summary>
-    public static readonly Pid<Percentage> LongTermFuelTrimBank2 = CreateFuelTrim(0x09, "Long term fuel trim bank 2");
+    public static readonly Pid<Percentage> LongTermFuelTrimBank2 = CreateSignedPercentage(0x09, "Long term fuel trim bank 2");
 
     /// <summary>
     /// PID 0A: The fuel pressure, relative to the surrounding air.
