@@ -40,10 +40,10 @@ public abstract class ObdConnection
     /// <remarks>
     /// The stream has to work like this:
     /// <list type="bullet">
-    /// <item><description>Reading waits until there is at least one byte and then returns what is there. It does not time out.</description></item>
+    /// <item><description><see cref="Stream.Read(Span{byte})"/> waits until there is at least one byte and then returns what is there. It does not time out. It is called on a thread of its own.</description></item>
     /// <item><description>Reading returns 0 or throws once the connection is lost.</description></item>
     /// <item><description>Writing is possible while another thread is reading. The bytes are sent right away or at the latest when the stream is flushed.</description></item>
-    /// <item><description>Disposing closes the connection and ends a read that is still waiting.</description></item>
+    /// <item><description>Disposing closes the connection and ends a read or write that is still waiting.</description></item>
     /// </list>
     /// Every call has to return a new stream, so that the adapter can be reached again after the connection was lost.
     /// If the adapter does not answer, the method has to give up after a reasonable time.

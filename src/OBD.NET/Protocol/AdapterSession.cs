@@ -1,6 +1,7 @@
 using System;
 using System.Buffers;
 using System.IO;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -10,8 +11,15 @@ namespace OBD.NET.Protocol;
 /// Sends commands to the adapter, one at a time, and collects the answers.
 /// </summary>
 /// <remarks>
+/// <para>
 /// A single loop reads from the stream for as long as the session exists, because on Windows a waiting read of a serial port can't be cancelled.
 /// Requests never read themselves, they wait for the loop to complete their answer. Synchronous callers block on it, asynchronous callers await it.
+/// The loop has its own thread, so that synchronous callers get their answer even if the app blocks all threads of the thread pool.
+/// </para>
+/// <para>
+/// The adapter sends exactly one prompt per command, and nothing else tells which command an answer belongs to. If a request ends without its prompt,
+/// the next one therefore makes sure that the adapter is idle before it sends its command. See <see cref="SessionState"/>.
+/// </para>
 /// </remarks>
 internal sealed class AdapterSession : IDisposable, IAsyncDisposable
 {
@@ -20,11 +28,29 @@ internal sealed class AdapterSession : IDisposable, IAsyncDisposable
     private const byte Prompt = (byte)'>';
     private const byte CarriageReturn = (byte)'\r';
 
+    private const int MaximumQuietChecks = 10;
+
+    private static readonly TimeSpan WriteTimeout = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan InterruptTimeout = TimeSpan.FromSeconds(1);
+
+    // Long enough for an adapter that is just starting.
+    private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan QuietTime = TimeSpan.FromMilliseconds(200);
+
+    // Any character stops a busy adapter, but an idle one ignores spaces. A carriage return would repeat the last command.
+    private static readonly byte[] Interrupt = [(byte)' '];
+
+    // Asks for the version, which changes nothing. The space is there in case the adapter is busy.
+    private static readonly byte[] Probe = [.. " ATI\r"u8];
+
     #endregion
 
     #region Properties & Fields
 
     private readonly Stream _stream;
+
+    // Closes the connection if a write hangs, because that is the only way to end it.
+    private readonly Timer _writeWatchdog;
 
     // Held for the whole duration of a request, so that the next command is only sent after the prompt.
     private readonly SemaphoreSlim _turn = new(1, 1);
@@ -33,8 +59,23 @@ internal sealed class AdapterSession : IDisposable, IAsyncDisposable
     private readonly Lock _lock = new();
     private readonly ArrayBufferWriter<byte> _received = new();
     private TaskCompletionSource<ReadOnlyMemory<byte>>? _pending;
+    private SessionState _state = SessionState.Unknown;
     private Exception? _error;
     private bool _isDisposed;
+
+    private SessionState State
+    {
+        get
+        {
+            lock (_lock)
+                return _state;
+        }
+        set
+        {
+            lock (_lock)
+                _state = value;
+        }
+    }
 
     #endregion
 
@@ -47,8 +88,9 @@ internal sealed class AdapterSession : IDisposable, IAsyncDisposable
     public AdapterSession(Stream stream)
     {
         this._stream = stream;
+        this._writeWatchdog = new Timer(_ => Fail(new TimeoutException("The adapter does not accept any data.")));
 
-        _ = Task.Run(ReadAsync);
+        new Thread(Read) { IsBackground = true, Name = "OBD.NET" }.Start();
     }
 
     #endregion
@@ -59,24 +101,24 @@ internal sealed class AdapterSession : IDisposable, IAsyncDisposable
     /// Sends a command and blocks until the adapter has answered.
     /// </summary>
     /// <param name="command">The command, without the carriage return at the end.</param>
+    /// <param name="timeout">How long the adapter may take to answer. Waiting for other requests and for an adapter that is still busy doesn't count.</param>
+    /// <param name="cancellationToken">Stops waiting. A command that was already sent is not taken back.</param>
     /// <returns>Everything the adapter sent up to the prompt, without the echo of the command.</returns>
-    public ReadOnlyMemory<byte> Send(ReadOnlySpan<byte> command)
+    /// <exception cref="ObdException">The adapter has not answered in time, or the connection is lost.</exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    /// <exception cref="OperationCanceledException">The <paramref name="cancellationToken"/> was cancelled.</exception>
+    public ReadOnlyMemory<byte> Send(ReadOnlySpan<byte> command, TimeSpan timeout, CancellationToken cancellationToken = default)
     {
         byte[] request = CreateRequest(command);
 
-        _turn.Wait();
+        _turn.Wait(cancellationToken);
         try
         {
-            Task<ReadOnlyMemory<byte>> answer = BeginRequest();
-
-            _stream.Write(request);
-            _stream.Flush();
-
-            return RemoveEcho(answer.GetAwaiter().GetResult(), request);
+            Synchronize(cancellationToken);
+            return GetAnswer(Exchange(request, timeout, cancellationToken), request);
         }
         finally
         {
-            EndRequest();
             _turn.Release();
         }
     }
@@ -84,25 +126,20 @@ internal sealed class AdapterSession : IDisposable, IAsyncDisposable
     /// <summary>
     /// Sends a command and waits for the answer without blocking.
     /// </summary>
-    /// <param name="command">The command, without the carriage return at the end.</param>
-    /// <returns>Everything the adapter sent up to the prompt, without the echo of the command.</returns>
-    public Task<ReadOnlyMemory<byte>> SendAsync(ReadOnlySpan<byte> command) => SendRequestAsync(CreateRequest(command));
+    /// <inheritdoc cref="Send"/>
+    public Task<ReadOnlyMemory<byte>> SendAsync(ReadOnlySpan<byte> command, TimeSpan timeout, CancellationToken cancellationToken = default)
+        => SendRequestAsync(CreateRequest(command), timeout, cancellationToken);
 
-    private async Task<ReadOnlyMemory<byte>> SendRequestAsync(byte[] request)
+    private async Task<ReadOnlyMemory<byte>> SendRequestAsync(byte[] request, TimeSpan timeout, CancellationToken cancellationToken)
     {
-        await _turn.WaitAsync().ConfigureAwait(false);
+        await _turn.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            Task<ReadOnlyMemory<byte>> answer = BeginRequest();
-
-            await _stream.WriteAsync(request).ConfigureAwait(false);
-            await _stream.FlushAsync().ConfigureAwait(false);
-
-            return RemoveEcho(await answer.ConfigureAwait(false), request);
+            await SynchronizeAsync(cancellationToken).ConfigureAwait(false);
+            return GetAnswer(await ExchangeAsync(request, timeout, cancellationToken).ConfigureAwait(false), request);
         }
         finally
         {
-            EndRequest();
             _turn.Release();
         }
     }
@@ -116,13 +153,126 @@ internal sealed class AdapterSession : IDisposable, IAsyncDisposable
         return [.. command, CarriageReturn];
     }
 
-    // This has to happen before the command is written, because the answer can arrive before the write returns.
-    private Task<ReadOnlyMemory<byte>> BeginRequest()
+    private static ReadOnlyMemory<byte> GetAnswer(ExchangeResult result, ReadOnlySpan<byte> request)
+    {
+        // The echo of an interrupt can precede the one of the command.
+        ReadOnlyMemory<byte> answer = result.Data.TrimStart((byte)' ');
+        if (answer.Span.StartsWith(request))
+            answer = answer[request.Length..];
+
+        return result.IsComplete ? answer : throw CreateTimeoutException($"The adapter has not answered the command '{Encoding.ASCII.GetString(request[..^1])}' in time.", answer);
+    }
+
+    #endregion
+
+    #region Methods - Synchronization
+
+    // Makes sure that the next prompt belongs to the next command.
+    private void Synchronize(CancellationToken cancellationToken)
+    {
+        if (State == SessionState.PromptMissing)
+            Exchange(Interrupt, InterruptTimeout, cancellationToken);
+
+        if (State == SessionState.Ready)
+            return;
+
+        ExchangeResult probe = Exchange(Probe, ProbeTimeout, cancellationToken);
+        if (!probe.IsComplete)
+            throw CreateTimeoutException("The adapter does not respond.", probe.Data);
+
+        // This prompt could also be from a startup banner or an earlier command, so there may be more.
+        for (int i = 0; i < MaximumQuietChecks; i++)
+            if (Exchange([], QuietTime, cancellationToken).IsQuiet)
+            {
+                State = SessionState.Ready;
+                return;
+            }
+
+        throw CreateTimeoutException("The adapter does not stop sending data.", default);
+    }
+
+    // The same as above for asynchronous callers.
+    private async Task SynchronizeAsync(CancellationToken cancellationToken)
+    {
+        if (State == SessionState.PromptMissing)
+            await ExchangeAsync(Interrupt, InterruptTimeout, cancellationToken).ConfigureAwait(false);
+
+        if (State == SessionState.Ready)
+            return;
+
+        ExchangeResult probe = await ExchangeAsync(Probe, ProbeTimeout, cancellationToken).ConfigureAwait(false);
+        if (!probe.IsComplete)
+            throw CreateTimeoutException("The adapter does not respond.", probe.Data);
+
+        for (int i = 0; i < MaximumQuietChecks; i++)
+            if ((await ExchangeAsync([], QuietTime, cancellationToken).ConfigureAwait(false)).IsQuiet)
+            {
+                State = SessionState.Ready;
+                return;
+            }
+
+        throw CreateTimeoutException("The adapter does not stop sending data.", default);
+    }
+
+    #endregion
+
+    #region Methods - Exchange
+
+    // Writes the data, if there is any, and collects everything up to the next prompt or the timeout.
+    private ExchangeResult Exchange(byte[] data, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        Task<ReadOnlyMemory<byte>> answer = BeginExchange();
+        ReadOnlyMemory<byte> received;
+        try
+        {
+            if (data.Length > 0)
+                Write(data);
+
+            answer.Wait(timeout, cancellationToken);
+        }
+        catch (AggregateException)
+        {
+            // The answer has failed, which is handled below.
+        }
+        finally
+        {
+            received = EndExchange();
+        }
+
+        return answer.IsCompleted ? new ExchangeResult(true, answer.GetAwaiter().GetResult()) : new ExchangeResult(false, received);
+    }
+
+    // The same as above for asynchronous callers.
+    private async Task<ExchangeResult> ExchangeAsync(byte[] data, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        Task<ReadOnlyMemory<byte>> answer = BeginExchange();
+        ReadOnlyMemory<byte> received;
+        try
+        {
+            if (data.Length > 0)
+                await WriteAsync(data).ConfigureAwait(false);
+
+            await ((Task)answer.WaitAsync(timeout, cancellationToken)).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+        finally
+        {
+            received = EndExchange();
+        }
+
+        if (answer.IsCompleted)
+            return new ExchangeResult(true, await answer.ConfigureAwait(false));
+
+        cancellationToken.ThrowIfCancellationRequested();
+        return new ExchangeResult(false, received);
+    }
+
+    // This has to happen before anything is written, because the answer can arrive before the write returns.
+    private Task<ReadOnlyMemory<byte>> BeginExchange()
     {
         lock (_lock)
         {
             if (_isDisposed || (_error != null))
-                throw CreateException();
+                throw CreateClosedException();
 
             _received.ResetWrittenCount();
             _pending = new TaskCompletionSource<ReadOnlyMemory<byte>>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -130,35 +280,81 @@ internal sealed class AdapterSession : IDisposable, IAsyncDisposable
         }
     }
 
-    private void EndRequest()
+    // Returns what has arrived if there was no prompt.
+    private ReadOnlyMemory<byte> EndExchange()
     {
         lock (_lock)
+        {
+            if (_pending == null)
+                return default;
+
             _pending = null;
+
+            // Only after a regular command it is certain that exactly one prompt is missing.
+            _state = _state == SessionState.Ready ? SessionState.PromptMissing : SessionState.Unknown;
+
+            return _received.WrittenSpan.ToArray();
+        }
     }
 
-    private static ReadOnlyMemory<byte> RemoveEcho(ReadOnlyMemory<byte> answer, ReadOnlySpan<byte> request) => answer.Span.StartsWith(request) ? answer[request.Length..] : answer;
-
-    private async Task ReadAsync()
+    // Can't be cancelled, because nobody would know how much of the command has reached the adapter.
+    private void Write(byte[] data)
     {
-        Exception error;
+        _writeWatchdog.Change(WriteTimeout, Timeout.InfiniteTimeSpan);
+        try
+        {
+            _stream.Write(data);
+            _stream.Flush();
+        }
+        catch (Exception exception)
+        {
+            Fail(exception);
+            throw CreateClosedException();
+        }
+        finally
+        {
+            _writeWatchdog.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        }
+    }
+
+    // The same as above for asynchronous callers.
+    private async Task WriteAsync(byte[] data)
+    {
+        _writeWatchdog.Change(WriteTimeout, Timeout.InfiniteTimeSpan);
+        try
+        {
+            await _stream.WriteAsync(data).ConfigureAwait(false);
+            await _stream.FlushAsync().ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            Fail(exception);
+            throw CreateClosedException();
+        }
+        finally
+        {
+            _writeWatchdog.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        }
+    }
+
+    #endregion
+
+    #region Methods - Reading
+
+    private void Read()
+    {
         try
         {
             byte[] buffer = new byte[1024];
             int count;
-            while ((count = await _stream.ReadAsync(buffer).ConfigureAwait(false)) > 0)
+            while ((count = _stream.Read(buffer)) > 0)
                 Receive(buffer.AsSpan(0, count));
 
-            error = new EndOfStreamException();
+            Fail(new EndOfStreamException());
         }
         catch (Exception exception)
         {
-            error = exception;
-        }
-
-        lock (_lock)
-        {
-            _error = error;
-            _pending?.TrySetException(CreateException());
+            Fail(exception);
         }
     }
 
@@ -168,50 +364,130 @@ internal sealed class AdapterSession : IDisposable, IAsyncDisposable
         {
             foreach (byte value in data)
             {
-                // Nobody has asked for this.
-                if (_pending == null)
-                    return;
-
                 if (value == Prompt)
                 {
-                    _pending.TrySetResult(_received.WrittenSpan.ToArray());
+                    _pending?.TrySetResult(_received.WrittenSpan.ToArray());
                     _pending = null;
+
+                    // Late, but the adapter is idle now.
+                    if (_state == SessionState.PromptMissing)
+                        _state = SessionState.Ready;
                 }
-                // The datasheet warns that the adapter may insert zeros that don't belong to the answer.
-                else if (value != 0)
+                // Data nobody has asked for is dropped. The datasheet also warns that the adapter may insert zeros that don't belong to the answer.
+                else if ((_pending != null) && (value != 0))
                     _received.Write([value]);
             }
         }
     }
 
-    private Exception CreateException() => _isDisposed ? new ObjectDisposedException(nameof(AdapterSession)) : new IOException("The connection to the adapter is lost.", _error);
+    #endregion
+
+    #region Methods - Closing
 
     /// <summary>
-    /// Closes the connection. A request that is still waiting fails.
+    /// Closes the connection. Requests that are still waiting fail.
     /// </summary>
     public void Dispose()
     {
-        Close();
-        _stream.Dispose();
+        BeginDispose();
+        CloseStream();
     }
 
     /// <summary>
-    /// Closes the connection without blocking. A request that is still waiting fails.
+    /// Closes the connection without blocking. Requests that are still waiting fail.
     /// </summary>
     /// <returns>A task that ends when the connection is closed.</returns>
-    public ValueTask DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
-        Close();
-        return _stream.DisposeAsync();
+        BeginDispose();
+        try
+        {
+            await _stream.DisposeAsync().ConfigureAwait(false);
+        }
+        catch
+        {
+            // See CloseStream.
+        }
     }
 
-    private void Close()
+    private void BeginDispose()
     {
         lock (_lock)
         {
             _isDisposed = true;
-            _pending?.TrySetException(CreateException());
+            FailPending();
         }
+
+        _writeWatchdog.Dispose();
+    }
+
+    // The connection is lost. There is no way to continue with this session, so it also gives the port free.
+    private void Fail(Exception error)
+    {
+        lock (_lock)
+        {
+            _error ??= error;
+            FailPending();
+        }
+
+        CloseStream();
+    }
+
+    private void FailPending()
+    {
+        if ((_pending == null) || !_pending.TrySetException(CreateClosedException()))
+            return;
+
+        // Marks the exception as observed, because nobody waits for the answer if already the write has failed.
+        _ = _pending.Task.Exception;
+    }
+
+    private void CloseStream()
+    {
+        try
+        {
+            _stream.Dispose();
+        }
+        catch
+        {
+            // Some streams throw when the adapter was unplugged. The connection is gone either way.
+        }
+    }
+
+    private Exception CreateClosedException()
+    {
+        lock (_lock)
+            return _isDisposed ? new ObjectDisposedException(nameof(AdapterSession)) : new ObdException(ObdError.ConnectionLost, "The connection to the adapter is lost.", innerException: _error);
+    }
+
+    private static ObdException CreateTimeoutException(string message, ReadOnlyMemory<byte> received)
+        => new(ObdError.Timeout, message, received.IsEmpty ? null : Encoding.Latin1.GetString(received.Span));
+
+    #endregion
+
+    #region Classes
+
+    private enum SessionState
+    {
+        /// <summary>
+        /// The adapter could be idle, busy, starting or gone. Any number of prompts can still arrive.
+        /// </summary>
+        Unknown,
+
+        /// <summary>
+        /// The last command was not answered in time. Exactly one prompt is missing.
+        /// </summary>
+        PromptMissing,
+
+        /// <summary>
+        /// The adapter waits for a command.
+        /// </summary>
+        Ready
+    }
+
+    private readonly record struct ExchangeResult(bool IsComplete, ReadOnlyMemory<byte> Data)
+    {
+        public bool IsQuiet => !IsComplete && Data.IsEmpty;
     }
 
     #endregion

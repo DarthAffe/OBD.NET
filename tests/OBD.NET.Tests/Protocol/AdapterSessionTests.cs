@@ -18,6 +18,8 @@ public class AdapterSessionTests
 
     private const int Timeout = 10_000;
 
+    private static readonly TimeSpan AnswerTimeout = TimeSpan.FromSeconds(5);
+
     #endregion
 
     #region Methods
@@ -35,7 +37,7 @@ public class AdapterSessionTests
         Assert.AreEqual("\r\rELM327 v2.2\r\r", await Send(session, "ATZ", isAsync));
         Assert.AreEqual("OK\r\r", await Send(session, "ATE0", isAsync));
         Assert.AreEqual("7E8 03 41 0D 32\r7E9 03 41 0D 32\r\r", await Send(session, "010D", isAsync));
-        Assert.AreEqual("ATZ ATE0 010D", string.Join(' ', adapter.Commands));
+        Assert.AreEqual("ATI ATZ ATE0 010D", string.Join(' ', adapter.Commands));
     }
 
     [TestMethod]
@@ -57,21 +59,21 @@ public class AdapterSessionTests
     public async Task Sends_the_next_command_only_after_the_prompt()
     {
         SimulatedAdapter adapter = new();
-        adapter.Ignore("0100");
+        adapter.Hold("0100");
         await using AdapterSession session = new(adapter.Open());
 
         Task<string> first = Send(session, "0100", true);
         Task<string> second = Send(session, "ATI", true);
 
-        await WaitForCommand(adapter);
+        await WaitForCommand(adapter, "0100");
         adapter.Send("7E8 06 41 00 BE\r");
-        Assert.AreEqual("0100", string.Join(' ', adapter.Commands));
+        Assert.AreEqual("ATI 0100", string.Join(' ', adapter.Commands));
         Assert.IsFalse(first.IsCompleted);
 
         adapter.Send("\r>");
         Assert.AreEqual("7E8 06 41 00 BE\r\r", await first);
         Assert.AreEqual("ELM327 v2.2\r\r", await second);
-        Assert.AreEqual("0100 ATI", string.Join(' ', adapter.Commands));
+        Assert.AreEqual("ATI 0100 ATI", string.Join(' ', adapter.Commands));
     }
 
     [TestMethod]
@@ -96,7 +98,7 @@ public class AdapterSessionTests
         }
 
         await Task.WhenAll(callers);
-        Assert.HasCount(256, adapter.Commands);
+        Assert.HasCount(257, adapter.Commands);
     }
 
     [TestMethod]
@@ -115,18 +117,21 @@ public class AdapterSessionTests
         {
             using AdapterSession session = new(adapter.Open());
 
-            Assert.AreEqual("ELM327 v2.2\r\r", Encoding.ASCII.GetString(session.Send("ATI"u8).Span));
-
             // The second request also has to wait for its turn.
-            adapter.Ignore("0100");
-            Task<ReadOnlyMemory<byte>> first = session.SendAsync("0100"u8);
-            Task<ReadOnlyMemory<byte>> second = session.SendAsync("ATI"u8);
-            SpinWait.SpinUntil(() => adapter.Commands.Count == 2);
+            adapter.Hold("0100");
+            Task<ReadOnlyMemory<byte>> first = session.SendAsync("0100"u8, AnswerTimeout);
+            Task<ReadOnlyMemory<byte>> second = session.SendAsync("ATI"u8, AnswerTimeout);
+            SpinWait.SpinUntil(() => adapter.Commands.Contains("0100"));
             Thread.Sleep(50);
             adapter.Send("41 00\r\r>");
 
             Assert.AreEqual("41 00\r\r", Encoding.ASCII.GetString(first.GetAwaiter().GetResult().Span));
             Assert.AreEqual("ELM327 v2.2\r\r", Encoding.ASCII.GetString(second.GetAwaiter().GetResult().Span));
+
+            // Interrupts the command that is still active.
+            Assert.ThrowsExactly<ObdException>(() => session.SendAsync("0100"u8, TimeSpan.FromMilliseconds(20)).GetAwaiter().GetResult());
+            Assert.AreEqual("ELM327 v2.2\r\r", Encoding.ASCII.GetString(session.SendAsync("ATI"u8, AnswerTimeout).GetAwaiter().GetResult().Span));
+            Assert.AreEqual("ELM327 v2.2\r\r", Encoding.ASCII.GetString(session.Send("ATI"u8, AnswerTimeout).Span));
         }
         finally
         {
@@ -154,16 +159,16 @@ public class AdapterSessionTests
     public async Task Fails_when_the_connection_is_lost(bool isAsync)
     {
         SimulatedAdapter adapter = new();
-        adapter.Ignore("0100");
+        adapter.Hold("0100");
         await using AdapterSession session = new(adapter.Open());
 
         Task<string> request = Task.Run(() => Send(session, "0100", isAsync));
-        await WaitForCommand(adapter);
+        await WaitForCommand(adapter, "0100");
         IOException cause = new("Unplugged");
         adapter.Disconnect(cause);
 
-        Assert.AreSame(cause, (await Assert.ThrowsExactlyAsync<IOException>(() => request)).InnerException);
-        await Assert.ThrowsExactlyAsync<IOException>(() => Send(session, "ATI", isAsync));
+        Assert.AreSame(cause, (await AssertFails(ObdError.ConnectionLost, () => request)).InnerException);
+        await AssertFails(ObdError.ConnectionLost, () => Send(session, "ATI", isAsync));
     }
 
     [TestMethod]
@@ -173,11 +178,11 @@ public class AdapterSessionTests
     public async Task Fails_when_disposed(bool isAsync)
     {
         SimulatedAdapter adapter = new();
-        adapter.Ignore("0100");
+        adapter.Hold("0100");
         AdapterSession session = new(adapter.Open());
 
         Task<string> active = Task.Run(() => Send(session, "0100", isAsync));
-        await WaitForCommand(adapter);
+        await WaitForCommand(adapter, "0100");
         Task<string> waiting = Send(session, "ATI", true);
 
         if (isAsync)
@@ -189,7 +194,7 @@ public class AdapterSessionTests
         await Assert.ThrowsExactlyAsync<ObjectDisposedException>(() => waiting);
         await Assert.ThrowsExactlyAsync<ObjectDisposedException>(() => Send(session, "ATI", isAsync));
         Assert.IsFalse(adapter.IsOpen);
-        Assert.AreEqual("0100", string.Join(' ', adapter.Commands));
+        Assert.AreEqual("ATI 0100", string.Join(' ', adapter.Commands));
 
         session.Dispose();
     }
@@ -215,14 +220,21 @@ public class AdapterSessionTests
     private static async Task<string> Send(AdapterSession session, string command, bool isAsync)
     {
         byte[] bytes = Encoding.UTF8.GetBytes(command);
-        ReadOnlyMemory<byte> answer = isAsync ? await session.SendAsync(bytes) : session.Send(bytes);
+        ReadOnlyMemory<byte> answer = isAsync ? await session.SendAsync(bytes, AnswerTimeout) : session.Send(bytes, AnswerTimeout);
         return Encoding.ASCII.GetString(answer.Span);
     }
 
-    private static async Task WaitForCommand(SimulatedAdapter adapter)
+    private static async Task WaitForCommand(SimulatedAdapter adapter, string command)
     {
-        while (adapter.Commands.Count == 0)
+        while (!adapter.Commands.Contains(command))
             await Task.Delay(1);
+    }
+
+    private static async Task<ObdException> AssertFails(ObdError error, Func<Task> action)
+    {
+        ObdException exception = await Assert.ThrowsExactlyAsync<ObdException>(action);
+        Assert.AreEqual(error, exception.Error);
+        return exception;
     }
 
     #endregion

@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using OBD.NET.Connections;
 
 namespace OBD.NET.Tests.Simulation;
@@ -25,13 +26,17 @@ internal sealed class SimulatedAdapter : ObdConnection
 
     private readonly Lock _lock = new();
     private readonly Dictionary<string, string[]> _answers = [];
-    private readonly HashSet<string> _ignoredCommands = [];
+    private readonly HashSet<string> _heldCommands = [];
+    private readonly HashSet<string> _lostCommands = [];
     private readonly List<string> _commands = [];
     private readonly StringBuilder _input = new();
 
     private SimulatedStream? _stream;
     private bool _isEchoOn = true;
     private bool _isLinefeedOn;
+    private bool _isBusy;
+    private int _executionCount;
+    private int _receivedCount;
 
     public override string Name => "Simulator";
 
@@ -49,6 +54,43 @@ internal sealed class SimulatedAdapter : ObdConnection
     /// Gets or sets how long an asynchronous flush takes. Without a delay it completes right away.
     /// </summary>
     public TimeSpan FlushDelay { get; set; }
+
+    /// <summary>
+    /// Gets or sets a function that returns how long the adapter takes to answer the next command. Without it, answers are sent right away.
+    /// </summary>
+    public Func<TimeSpan>? AnswerDelay { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the adapter doesn't notice anything it receives, for example because it has no power or is just starting.
+    /// </summary>
+    public bool IsSilent { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether writes wait until the stream is disposed.
+    /// </summary>
+    public bool IsWriteBlocked { get; set; }
+
+    /// <summary>
+    /// Gets or sets the exception that is thrown by writes.
+    /// </summary>
+    public Exception? WriteError { get; set; }
+
+    /// <summary>
+    /// Gets or sets the exception that is thrown after closing the stream.
+    /// </summary>
+    public Exception? DisposeError { get; set; }
+
+    /// <summary>
+    /// Gets how many bytes were sent to the adapter, including those it didn't notice.
+    /// </summary>
+    public int ReceivedCount
+    {
+        get
+        {
+            lock (_lock)
+                return _receivedCount;
+        }
+    }
 
     /// <summary>
     /// Gets a value indicating whether someone is connected to the adapter.
@@ -90,12 +132,21 @@ internal sealed class SimulatedAdapter : ObdConnection
     }
 
     /// <summary>
-    /// Leaves a command without an answer and a prompt. Use <see cref="Send"/> to answer it later.
+    /// Keeps the adapter busy with a command until it is interrupted or a prompt is sent with <see cref="Send"/>.
     /// </summary>
-    public void Ignore(string command)
+    public void Hold(string command)
     {
         lock (_lock)
-            _ignoredCommands.Add(Normalize(command));
+            _heldCommands.Add(Normalize(command));
+    }
+
+    /// <summary>
+    /// Drops a command without an answer and a prompt, as if it had never arrived completely.
+    /// </summary>
+    public void Lose(string command)
+    {
+        lock (_lock)
+            _lostCommands.Add(Normalize(command));
     }
 
     /// <summary>
@@ -104,7 +155,12 @@ internal sealed class SimulatedAdapter : ObdConnection
     public void Send(string text)
     {
         lock (_lock)
+        {
+            if (text.Contains('>'))
+                _isBusy = false;
+
             _stream?.Deliver(Encoding.ASCII.GetBytes(text));
+        }
     }
 
     /// <summary>
@@ -134,8 +190,19 @@ internal sealed class SimulatedAdapter : ObdConnection
     {
         lock (_lock)
         {
+            _receivedCount += data.Length;
+            if (IsSilent)
+                return;
+
             foreach (byte value in data)
             {
+                // The character that interrupts a busy adapter is discarded.
+                if (_isBusy)
+                {
+                    Send($"STOPPED{LineEnd}{LineEnd}>");
+                    continue;
+                }
+
                 char character = (char)value;
                 if (_isEchoOn)
                     Send(character == '\r' ? LineEnd : character.ToString());
@@ -165,14 +232,34 @@ internal sealed class SimulatedAdapter : ObdConnection
             command = _commands.LastOrDefault(string.Empty);
 
         _commands.Add(command);
-        if (_ignoredCommands.Contains(command))
+        _executionCount++;
+        if (_lostCommands.Contains(command))
+            return;
+
+        _isBusy = true;
+        if (_heldCommands.Contains(command))
             return;
 
         StringBuilder output = new();
         foreach (string line in GetAnswer(command))
             output.Append(line).Append(LineEnd);
 
-        Send(output.Append(LineEnd).Append('>').ToString());
+        output.Append(LineEnd).Append('>');
+
+        TimeSpan delay = AnswerDelay?.Invoke() ?? TimeSpan.Zero;
+        if (delay == TimeSpan.Zero)
+            Send(output.ToString());
+        else
+            _ = SendLaterAsync(output.ToString(), delay, _executionCount);
+    }
+
+    private async Task SendLaterAsync(string text, TimeSpan delay, int execution)
+    {
+        await Task.Delay(delay).ConfigureAwait(false);
+
+        lock (_lock)
+            if (_isBusy && (_executionCount == execution))
+                Send(text);
     }
 
     private string[] GetAnswer(string command)

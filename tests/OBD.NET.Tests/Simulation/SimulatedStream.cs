@@ -1,7 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading;
-using System.Threading.Channels;
 using System.Threading.Tasks;
 
 namespace OBD.NET.Tests.Simulation;
@@ -13,9 +13,12 @@ internal sealed class SimulatedStream(SimulatedAdapter adapter) : Stream
 {
     #region Properties & Fields
 
-    private readonly Channel<byte[]> _incoming = Channel.CreateUnbounded<byte[]>();
+    // Also protects the fields that are used for reading.
+    private readonly Queue<byte[]> _incoming = [];
+    private readonly TaskCompletionSource _closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private ReadOnlyMemory<byte> _unread;
 
+    private Exception? _error;
     private volatile bool _isDisconnected;
     private volatile bool _isDisposed;
 
@@ -32,43 +35,73 @@ internal sealed class SimulatedStream(SimulatedAdapter adapter) : Stream
     /// <summary>
     /// Makes data available for reading.
     /// </summary>
-    public void Deliver(byte[] data) => _incoming.Writer.TryWrite(data);
+    public void Deliver(byte[] data)
+    {
+        lock (_incoming)
+        {
+            _incoming.Enqueue(data);
+            Monitor.PulseAll(_incoming);
+        }
+    }
 
     /// <summary>
     /// Ends the connection from the side of the adapter. Data that was already delivered can still be read.
     /// </summary>
     public void Disconnect(Exception? error)
     {
-        _isDisconnected = true;
-        _incoming.Writer.TryComplete(error);
+        lock (_incoming)
+        {
+            _error = error;
+            _isDisconnected = true;
+            Monitor.PulseAll(_incoming);
+        }
     }
 
-    public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+    // Blocks without using the thread pool.
+    public override int Read(Span<byte> buffer)
     {
-        ObjectDisposedException.ThrowIf(_isDisposed, this);
-        cancellationToken.ThrowIfCancellationRequested();
-
-        while (_unread.IsEmpty)
+        lock (_incoming)
         {
-            if (_incoming.Reader.TryRead(out byte[]? data))
-                _unread = data;
-            else if (!await _incoming.Reader.WaitToReadAsync(CancellationToken.None).ConfigureAwait(false))
-                return 0;
-        }
+            while (_unread.IsEmpty)
+            {
+                ObjectDisposedException.ThrowIf(_isDisposed, this);
 
-        int count = Math.Min(Math.Min(buffer.Length, _unread.Length), adapter.MaximumReadLength);
-        _unread[..count].CopyTo(buffer);
-        _unread = _unread[count..];
-        return count;
+                if (_incoming.TryDequeue(out byte[]? data))
+                    _unread = data;
+                else if (!_isDisconnected)
+                    Monitor.Wait(_incoming);
+                else if (_error != null)
+                    throw _error;
+                else
+                    return 0;
+            }
+
+            int count = Math.Min(Math.Min(buffer.Length, _unread.Length), adapter.MaximumReadLength);
+            _unread.Span[..count].CopyTo(buffer);
+            _unread = _unread[count..];
+            return count;
+        }
+    }
+
+    public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+
+    public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return new ValueTask<int>(Task.Run(() => Read(buffer.Span), CancellationToken.None));
     }
 
     public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
 
-    public override int Read(byte[] buffer, int offset, int count) => ReadAsync(buffer.AsMemory(offset, count)).AsTask().GetAwaiter().GetResult();
-
     public override void Write(ReadOnlySpan<byte> buffer)
     {
+        if (adapter.IsWriteBlocked)
+            _closed.Task.Wait();
+
         ObjectDisposedException.ThrowIf(_isDisposed, this);
+        if (adapter.WriteError != null)
+            throw adapter.WriteError;
+
         if (_isDisconnected)
             throw new IOException("The connection is lost.");
 
@@ -79,6 +112,9 @@ internal sealed class SimulatedStream(SimulatedAdapter adapter) : Stream
 
     public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
     {
+        if (adapter.IsWriteBlocked)
+            await _closed.Task.ConfigureAwait(false);
+
         await Task.Delay(adapter.WriteDelay, cancellationToken).ConfigureAwait(false);
         Write(buffer.Span);
     }
@@ -97,9 +133,17 @@ internal sealed class SimulatedStream(SimulatedAdapter adapter) : Stream
     {
         if (disposing && !_isDisposed)
         {
-            _isDisposed = true;
-            _incoming.Writer.TryComplete(new ObjectDisposedException(nameof(SimulatedStream)));
+            lock (_incoming)
+            {
+                _isDisposed = true;
+                Monitor.PulseAll(_incoming);
+            }
+
+            _closed.TrySetResult();
             adapter.Release(this);
+
+            if (adapter.DisposeError != null)
+                throw adapter.DisposeError;
         }
 
         base.Dispose(disposing);
