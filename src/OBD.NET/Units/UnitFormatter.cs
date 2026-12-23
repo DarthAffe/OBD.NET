@@ -15,8 +15,8 @@ internal static class UnitFormatter
 
     #region Methods
 
-    public static string Format(double value, string symbol, string? format, IFormatProvider? formatProvider)
-        => $"{value.ToString(string.IsNullOrEmpty(format) ? DefaultFormat : format, formatProvider)} {symbol}";
+    public static string Format(double value, string symbol, string? format, IFormatProvider? formatProvider, string separator = " ")
+        => $"{value.ToString(string.IsNullOrEmpty(format) ? DefaultFormat : format, formatProvider)}{separator}{symbol}";
 
     #endregion
 }
