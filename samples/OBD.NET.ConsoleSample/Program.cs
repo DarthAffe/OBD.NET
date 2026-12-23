@@ -60,6 +60,7 @@ try
     await ShowVehicleInformation(client, stop.Token);
     await ShowTroubleCodes(client, stop.Token);
     await ShowFreezeFrames(client, stop.Token);
+    await ShowTestResults(client, stop.Token);
     await ShowLiveValues(client, pids, stop.Token);
     return 0;
 }
@@ -181,6 +182,24 @@ static string ReadSavedValue(FreezeFrame frame, Pid pid)
     {
         return $"failed ({exception.Error})";
     }
+}
+
+// The latest results of the tests the car uses to check its own emission control.
+static async Task ShowTestResults(ObdClient client, CancellationToken cancellationToken)
+{
+    try
+    {
+        IReadOnlyList<Reading<OnBoardTestResult>> results = await client.ReadTestResultsAsync(cancellationToken);
+        Console.WriteLine($"On-board tests: {results.Count}");
+        foreach (Reading<OnBoardTestResult> result in results)
+            Console.WriteLine($"  {result.Value} (ECU {result.Ecu:X})");
+    }
+    catch (ObdException exception) when (exception.Error != ObdError.ConnectionLost)
+    {
+        Console.WriteLine($"On-board tests: {(exception.Error is ObdError.NoData or ObdError.Rejected ? "not supported" : $"failed ({exception.Error})")}");
+    }
+
+    Console.WriteLine();
 }
 
 // Here most of the PIDs are known, so the values have a type.
