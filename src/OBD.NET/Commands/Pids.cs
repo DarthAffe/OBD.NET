@@ -37,6 +37,12 @@ public static partial class Pids
             Range = new(Percentage.FromPercent(-100), Percentage.FromPercent(99.21875))
         };
 
+    private static Pid<Percentage> CreatePercentTorque(byte id, string name)
+        => new(id, name, 1, d => DecodePercentTorque(d[0]))
+        {
+            Range = new(Percentage.FromPercent(-125), Percentage.FromPercent(130))
+        };
+
     private static Pid<Temperature> CreateTemperature(byte id, string name)
         => new(id, name, 1, d => DecodeTemperature(d[0]))
         {
@@ -81,11 +87,30 @@ public static partial class Pids
 
     private static Percentage DecodeSignedPercentage(byte value) => Percentage.FromPercent((value / 1.28) - 100);
 
+    private static Percentage DecodePercentTorque(byte value) => Percentage.FromPercent(value - 125);
+
     private static Temperature DecodeTemperature(byte value) => Temperature.FromCelsius(value - 40);
 
     private static Temperature DecodeHighTemperature(ushort value) => Temperature.FromCelsius((value / 10.0) - 40);
 
     private static double DecodeLambda(ushort value) => value * 2 / 65536.0;
+
+    // The first byte tells which of the values the car supports. The methods starting with Read return null for the others.
+
+    private static Percentage? ReadPercentage(ObdData data, int supportBit, int index)
+        => data.Bit(0, supportBit) ? DecodePercentage(data[index]) : null;
+
+    private static Temperature? ReadTemperature(ObdData data, int supportBit, int index)
+        => data.Bit(0, supportBit) ? DecodeTemperature(data[index]) : null;
+
+    private static Temperature? ReadHighTemperature(ObdData data, int supportBit, int index)
+        => data.Bit(0, supportBit) ? DecodeHighTemperature(data.UInt16(index)) : null;
+
+    private static Pressure? ReadIntakePressure(ObdData data, int supportBit, int index)
+        => data.Bit(0, supportBit) ? Pressure.FromKilopascals(data.UInt16(index) / 32.0) : null;
+
+    private static TimeSpan? ReadSeconds(ObdData data, int supportBit, int index)
+        => data.Bit(0, supportBit) ? TimeSpan.FromSeconds((long)data.UInt32(index)) : null;
 
     #endregion
 }

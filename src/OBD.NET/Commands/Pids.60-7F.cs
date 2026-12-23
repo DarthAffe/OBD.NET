@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using OBD.NET.Units;
 using OBD.NET.Values;
@@ -133,11 +132,11 @@ public static partial class Pids
     /// PID 70: The commanded and actual boost pressures of up to two systems.
     /// </summary>
     public static readonly Pid<BoostPressureControl> BoostPressureControl = new(0x70, "Boost pressure control", 10, d
-        => new BoostPressureControl(ReadBoostPressure(d, 0, 1),
-                                    ReadBoostPressure(d, 1, 3),
+        => new BoostPressureControl(ReadIntakePressure(d, 0, 1),
+                                    ReadIntakePressure(d, 1, 3),
                                     d.Bit(0, 2) ? DecodeBoostControlStatus(d[9]) : null,
-                                    ReadBoostPressure(d, 3, 5),
-                                    ReadBoostPressure(d, 4, 7),
+                                    ReadIntakePressure(d, 3, 5),
+                                    ReadIntakePressure(d, 4, 7),
                                     d.Bit(0, 5) ? DecodeBoostControlStatus(d[9] >> 2) : null));
 
     /// <summary>
@@ -240,12 +239,6 @@ public static partial class Pids
 
     #region Methods
 
-    private static Pid<Percentage> CreatePercentTorque(byte id, string name)
-        => new(id, name, 1, d => DecodePercentTorque(d[0]))
-        {
-            Range = new(Percentage.FromPercent(-125), Percentage.FromPercent(130))
-        };
-
     private static Pid<ActuatorPositions> CreateActuatorPositions(byte id, string name)
         => new(id, name, 5, d => new ActuatorPositions(ReadPercentage(d, 0, 1), ReadPercentage(d, 1, 2), ReadPercentage(d, 2, 3), ReadPercentage(d, 3, 4)));
 
@@ -262,35 +255,16 @@ public static partial class Pids
     private static Pid<NotToExceedStatus> CreateNotToExceedStatus(byte id, string name)
         => new(id, name, 1, d => new NotToExceedStatus(d.Bit(0, 0), d.Bit(0, 1), d.Bit(0, 2), d.Bit(0, 3)));
 
-    private static Percentage DecodePercentTorque(byte value) => Percentage.FromPercent(value - 125);
-
     private static BoostControlStatus DecodeBoostControlStatus(int value) => (BoostControlStatus)(value & 0b11);
-
-    // The first byte tells which of the values the car supports. All following methods return null for the others.
-
-    private static Percentage? ReadPercentage(ObdData data, int supportBit, int index)
-        => data.Bit(0, supportBit) ? DecodePercentage(data[index]) : null;
 
     private static Percentage? ReadSignedPercentage(ObdData data, int supportBit, int index)
         => data.Bit(0, supportBit) ? DecodeSignedPercentage(data[index]) : null;
 
-    private static Temperature? ReadTemperature(ObdData data, int supportBit, int index)
-        => data.Bit(0, supportBit) ? DecodeTemperature(data[index]) : null;
-
-    private static Temperature? ReadHighTemperature(ObdData data, int supportBit, int index)
-        => data.Bit(0, supportBit) ? DecodeHighTemperature(data.UInt16(index)) : null;
-
     private static Pressure? ReadHighPressure(ObdData data, int supportBit, int index)
         => data.Bit(0, supportBit) ? Pressure.FromKilopascals(data.UInt16(index) * 10) : null;
 
-    private static Pressure? ReadBoostPressure(ObdData data, int supportBit, int index)
-        => data.Bit(0, supportBit) ? Pressure.FromKilopascals(data.UInt16(index) / 32.0) : null;
-
     private static Pressure? ReadExhaustPressure(ObdData data, int supportBit, int index)
         => data.Bit(0, supportBit) ? Pressure.FromKilopascals(data.UInt16(index) / 100.0) : null;
-
-    private static TimeSpan? ReadSeconds(ObdData data, int supportBit, int index)
-        => data.Bit(0, supportBit) ? TimeSpan.FromSeconds((long)data.UInt32(index)) : null;
 
     // Sensors with a wide range have their own support bit and use the same byte with a coarser scale.
 
