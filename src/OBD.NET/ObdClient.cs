@@ -25,7 +25,10 @@ namespace OBD.NET;
 /// All methods can be called from several threads at the same time. The adapter handles one request after the other.
 /// </para>
 /// <para>
-/// Only services that read data are allowed. If the adapter restarts, for example because the engine was started, the client sets it up again and repeats the request.
+/// Only services that read data are allowed. The only exception is <see cref="ClearTroubleCodes"/>, which has to be turned on with <see cref="ObdClientOptions.AllowClearTroubleCodes"/>.
+/// </para>
+/// <para>
+/// If the adapter restarts, for example because the engine was started, the client sets it up again and repeats the request.
 /// After an <see cref="ObdError.ConnectionLost"/> the client can't be used anymore, so dispose it and connect again.
 /// </para>
 /// </remarks>
@@ -442,7 +445,8 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
         return response;
     }
 
-    private async ValueTask<ObdResponse> ExecuteAsync(byte[] request, bool isAsync, CancellationToken cancellationToken)
+    // Requests that change something must not be repeated, because nobody knows if the car has already received them.
+    private async ValueTask<ObdResponse> ExecuteAsync(byte[] request, bool isAsync, CancellationToken cancellationToken, bool canRepeat = true)
     {
         for (int i = 0; i < 2; i++)
         {
@@ -454,7 +458,7 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
 
             ObdResponse response = Parse(await SendAsync(request, _options.RequestTimeout, isAsync, cancellationToken).ConfigureAwait(false));
 
-            // After a restart the adapter uses its default settings, so even an answer that looks fine can't be trusted. It is safe to ask again, because all requests only read.
+            // After a restart the adapter uses its default settings, so even an answer that looks fine can't be trusted.
             bool isRestarted = (response.Error == ObdError.AdapterReset) || (_canDetectRestart && _session.HasEchoed);
 
             // Without a connection to the car the adapter may search again, which takes longer than a normal request.
@@ -476,6 +480,9 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
 
             // The answer could have been the startup banner. In this case the one of the request is still missing.
             _session.RequireSynchronization();
+
+            if (!canRepeat)
+                throw new ObdException(ObdError.AdapterReset, "The adapter has restarted during the request. The car could have received it anyway.");
         }
 
         throw new ObdException(ObdError.AdapterReset, "The adapter keeps restarting. Check its power supply.");

@@ -124,7 +124,8 @@ internal sealed class ObdResponse(IReadOnlyList<EcuMessage> messages, ObdError? 
 
     // J1850 repeats the request before the code, so the code is always the last byte.
     private ObdException CreateRejectedException(EcuMessage message)
-        => CreateException(ObdError.Rejected, $"The ECU {message.Ecu:X} has rejected the request with the code 0x{message.Data.Span[^1]:X2}.");
+        => CreateException(ObdError.Rejected, message.Data.Span[^1] == ResponsePending ? $"The ECU {message.Ecu:X} has asked for more time, but never answered the request."
+                                                                                       : $"The ECU {message.Ecu:X} has rejected the request with the code 0x{message.Data.Span[^1]:X2}.");
 
     private ObdException CreateException(ObdError error, string message) => new(error, message, text.IsEmpty ? null : Encoding.Latin1.GetString(text.Span));
 

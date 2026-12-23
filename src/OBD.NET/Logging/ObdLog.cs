@@ -79,6 +79,16 @@ internal static partial class ObdLog
 
     #endregion
 
+    #region Methods - Trouble codes
+
+    [LoggerMessage(50, LogLevel.Information, "Clearing the trouble codes.")]
+    public static partial void ClearingTroubleCodes(ILogger logger);
+
+    [LoggerMessage(51, LogLevel.Information, "The car has cleared its trouble codes.")]
+    public static partial void TroubleCodesCleared(ILogger logger);
+
+    #endregion
+
     #region Methods - Monitoring
 
     [LoggerMessage(40, LogLevel.Error, "A handler of the event ObdMonitor.Updated has thrown an exception.")]

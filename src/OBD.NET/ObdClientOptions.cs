@@ -75,11 +75,19 @@ public sealed class ObdClientOptions
     } = Commands.Pids.All;
 
     /// <summary>
+    /// Gets a value indicating whether <see cref="ObdClient.ClearTroubleCodes"/> can be used. The default is <c>false</c>, so that nothing can be erased by mistake.
+    /// </summary>
+    /// <remarks>
+    /// This only allows this one method. Own commands are still limited to services that read data.
+    /// </remarks>
+    public bool AllowClearTroubleCodes { get; init; }
+
+    /// <summary>
     /// Gets the logger that shows what the client does, or <c>null</c> to log nothing, which is the default.
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The connection and the protocol are logged as <see cref="LogLevel.Information"/>, timeouts and restarts as <see cref="LogLevel.Warning"/>, a lost connection as <see cref="LogLevel.Error"/>
+    /// The connection, the protocol and clearing trouble codes are logged as <see cref="LogLevel.Information"/>, timeouts and restarts as <see cref="LogLevel.Warning"/>, a lost connection as <see cref="LogLevel.Error"/>
     /// and all commands as <see cref="LogLevel.Debug"/>.
     /// </para>
     /// <para>

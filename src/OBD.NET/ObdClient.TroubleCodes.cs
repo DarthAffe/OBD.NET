@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using OBD.NET.Commands;
+using OBD.NET.Logging;
 using OBD.NET.Protocol;
 using OBD.NET.Values;
 
@@ -12,6 +13,13 @@ namespace OBD.NET;
 
 public sealed partial class ObdClient
 {
+    #region Constants
+
+    // Without any data, the repeated service is the whole answer.
+    private static readonly ObdCommand<bool> ClearTroubleCodesCommand = new(0x04, [], "Clear trouble codes", null, _ => true);
+
+    #endregion
+
     #region Methods - Trouble codes
 
     /// <summary>
@@ -94,6 +102,69 @@ public sealed partial class ObdClient
         TroubleCodeKind.Permanent => new(0x0A, [], "Permanent trouble codes", null, d => TroubleCodeDecoder.Decode(d.Bytes, IsCan)),
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "The kind of trouble codes is unknown.")
     };
+
+    #endregion
+
+    #region Methods - Clearing trouble codes
+
+    /// <summary>
+    /// Clears the trouble codes of all ECUs and blocks until they have confirmed it. This can't be undone, so ask the user first and save the codes before.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// This has to be allowed with <see cref="ObdClientOptions.AllowClearTroubleCodes"/>. It turns off the check-engine light and erases the stored and pending codes, the freeze frames and the
+    /// results of the on-board tests. All readiness tests start again, so the car may not pass an emission test until it was driven for a while. It may also run worse until it has adapted again.
+    /// </para>
+    /// <para>
+    /// <see cref="TroubleCodeKind.Permanent"/> codes stay, because only the car itself can remove them. Codes also return if the problem still exists.
+    /// </para>
+    /// <para>
+    /// The ignition has to be on. Many cars refuse this while the engine is running, which usually leads to an <see cref="ObdError.Rejected"/>.
+    /// </para>
+    /// <para>
+    /// The request is never repeated automatically. If this fails or is cancelled, some or all ECUs could have cleared their codes anyway, so read the codes to find out.
+    /// </para>
+    /// </remarks>
+    /// <param name="cancellationToken">Stops waiting. A request that was already sent is not taken back.</param>
+    /// <exception cref="InvalidOperationException">Clearing trouble codes is not allowed by the options.</exception>
+    /// <exception cref="ObdException">The car does not answer, or at least one ECU has not confirmed that its codes are cleared.</exception>
+    /// <exception cref="ObjectDisposedException">The client is disposed.</exception>
+    /// <exception cref="OperationCanceledException">The <paramref name="cancellationToken"/> was cancelled.</exception>
+    public void ClearTroubleCodes(CancellationToken cancellationToken = default) => GetResult(ClearTroubleCodesAsync(false, cancellationToken));
+
+    /// <summary>
+    /// Clears the trouble codes of all ECUs without blocking. This can't be undone, so ask the user first and save the codes before.
+    /// </summary>
+    /// <returns>A task that ends when all ECUs have confirmed it.</returns>
+    /// <inheritdoc cref="ClearTroubleCodes"/>
+    public Task ClearTroubleCodesAsync(CancellationToken cancellationToken = default) => ClearTroubleCodesAsync(true, cancellationToken).AsTask();
+
+    private ValueTask<bool> ClearTroubleCodesAsync(bool isAsync, CancellationToken cancellationToken)
+        => MeasureAsync(nameof(ClearTroubleCodes), Stopwatch.GetTimestamp(), RequestClearingAsync(isAsync, cancellationToken));
+
+    private async ValueTask<bool> RequestClearingAsync(bool isAsync, CancellationToken cancellationToken)
+    {
+        if (!_options.AllowClearTroubleCodes)
+            throw new InvalidOperationException($"Clearing trouble codes is not allowed. Set {nameof(ObdClientOptions)}.{nameof(ObdClientOptions.AllowClearTroubleCodes)} to turn it on.");
+
+        await EnterAsync(isAsync, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            // The adapter could have restarted since the last request. A harmless one finds out and can be repeated, unlike the real one.
+            Pid pid = Pids.SupportedPids01To20;
+            GetAnswers(await ExecuteAsync(pid, isAsync, cancellationToken).ConfigureAwait(false), pid);
+
+            ObdLog.ClearingTroubleCodes(_logger);
+            ObdResponse response = await ExecuteAsync(ClearTroubleCodesCommand.Request, isAsync, cancellationToken, false).ConfigureAwait(false);
+            GetAnswers(response, ClearTroubleCodesCommand, true);
+            ObdLog.TroubleCodesCleared(_logger);
+            return true;
+        }
+        finally
+        {
+            _turn.Exit();
+        }
+    }
 
     #endregion
 }
