@@ -17,8 +17,11 @@ public static partial class Pids
     private static Pid<IReadOnlyList<byte>> CreateSupportedPids(byte id, string name)
         => new(id, name, 4, d =>
         {
+            // The last bit of PID E0 would stand for the PID 100, which does not exist.
+            int count = Math.Min(32, byte.MaxValue - id);
+
             List<byte> supportedPids = [];
-            for (int i = 0; i < 32; i++)
+            for (int i = 0; i < count; i++)
                 if (d.Bit(i / 8, 7 - (i % 8)))
                     supportedPids.Add((byte)(id + 1 + i));
 
