@@ -72,6 +72,11 @@ internal sealed class AdapterSession : IDisposable, IAsyncDisposable
     /// </summary>
     public bool HasEchoed { get; private set; }
 
+    /// <summary>
+    /// Gets the metrics that count how often the adapter had to be interrupted.
+    /// </summary>
+    public ObdMetrics Metrics { get; init; } = ObdMetrics.Default;
+
     private SessionState State
     {
         get
@@ -205,6 +210,7 @@ internal sealed class AdapterSession : IDisposable, IAsyncDisposable
         if (State == SessionState.PromptMissing)
         {
             ObdLog.Interrupting(_logger);
+            Metrics.AddRecovery(RecoveryReason.AnswerMissing);
             Exchange(Interrupt, InterruptTimeout, cancellationToken);
         }
 
@@ -235,6 +241,7 @@ internal sealed class AdapterSession : IDisposable, IAsyncDisposable
         if (State == SessionState.PromptMissing)
         {
             ObdLog.Interrupting(_logger);
+            Metrics.AddRecovery(RecoveryReason.AnswerMissing);
             await ExchangeAsync(Interrupt, InterruptTimeout, cancellationToken).ConfigureAwait(false);
         }
 

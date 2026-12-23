@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -53,7 +54,10 @@ public sealed partial class ObdClient
     public Task<ObdReadings> QueryManyAsync(IEnumerable<Pid> pids, CancellationToken cancellationToken = default)
         => QueryManyAsync(pids, true, cancellationToken).AsTask();
 
-    private async ValueTask<ObdReadings> QueryManyAsync(IEnumerable<Pid> pids, bool isAsync, CancellationToken cancellationToken)
+    private ValueTask<ObdReadings> QueryManyAsync(IEnumerable<Pid> pids, bool isAsync, CancellationToken cancellationToken)
+        => MeasureAsync(nameof(QueryMany), Stopwatch.GetTimestamp(), ReadManyAsync(pids, isAsync, cancellationToken));
+
+    private async ValueTask<ObdReadings> ReadManyAsync(IEnumerable<Pid> pids, bool isAsync, CancellationToken cancellationToken)
     {
         Pid[] requested = CheckPids(pids);
         Dictionary<byte, EcuMessage> answers = [];

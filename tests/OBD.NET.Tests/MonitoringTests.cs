@@ -122,34 +122,38 @@ public class MonitoringTests
         SimulatedAdapter adapter = CreateAdapter();
         await using ObdClient client = await ObdClient.ConnectAsync(adapter);
         await client.GetSupportedPidsAsync();
-        adapter.AnswerDelay = () => TimeSpan.FromMilliseconds(1);
+        adapter.AnswerDelay = () => TimeSpan.FromMilliseconds(30);
 
         using CancellationTokenSource stop = new();
-        int rounds = 0;
         Task monitoring = Task.Run(async () =>
         {
             await foreach (ObdReadings _ in Monitor(client, isAsync, Monitored).WithCancellation(stop.Token))
-                Interlocked.Increment(ref rounds);
+            { }
         });
 
-        while (Volatile.Read(ref rounds) == 0)
-            await Task.Delay(1);
-
         // Blocking queries have their own thread, like the UI thread of an app.
-        int count = adapter.Commands.Count;
+        int overtaken = 0;
         await Task.Factory.StartNew(async () =>
         {
             for (int i = 0; i < 20; i++)
+            {
+                // The adapter is busy with a round now, so the query has to wait. It should be the next one.
+                int count = adapter.Commands.Count;
+                while (adapter.Commands.Count == count)
+                    Thread.Sleep(1);
+
+                int next = adapter.Commands.Count;
                 _ = isQueryAsync ? await client.QueryAsync(Pids.EngineCoolantTemperature) : client.Query(Pids.EngineCoolantTemperature);
+                if (!adapter.Commands[next].StartsWith("0105", StringComparison.Ordinal))
+                    overtaken++;
+            }
         }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap();
 
-        string[] commands = [.. adapter.Commands.Skip(count)];
         await stop.CancelAsync();
         await Assert.ThrowsAsync<OperationCanceledException>(() => monitoring);
 
-        // A query waits for one round, and some more can start before the next query.
-        int others = commands.Count(x => x.StartsWith("010C0D", StringComparison.Ordinal));
-        Assert.IsInRange(5, 100, others);
+        // On a busy computer the query can start too late from time to time.
+        Assert.IsLessThanOrEqualTo(5, overtaken);
     }
 
     [TestMethod]

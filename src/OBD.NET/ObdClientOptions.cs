@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Microsoft.Extensions.Logging;
 using OBD.NET.Commands;
+using OBD.NET.Logging;
 
 namespace OBD.NET;
 
@@ -94,6 +95,11 @@ public sealed class ObdClientOptions
     /// Gets the clock. Tests use this to let time pass.
     /// </summary>
     internal TimeProvider TimeProvider { get; init; } = TimeProvider.System;
+
+    /// <summary>
+    /// Gets the metrics. Tests use their own ones, so that they don't see what other tests do.
+    /// </summary>
+    internal ObdMetrics Metrics { get; init; } = ObdMetrics.Default;
 
     #endregion
 

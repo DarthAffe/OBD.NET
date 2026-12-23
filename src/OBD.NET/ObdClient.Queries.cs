@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -201,7 +202,10 @@ public sealed partial class ObdClient
 
     #region Methods - Shared
 
-    private async ValueTask<Reading<T>> QueryAsync<T>(ObdCommand command, IObdDecoder<T> decoder, bool isAsync, CancellationToken cancellationToken)
+    private ValueTask<Reading<T>> QueryAsync<T>(ObdCommand command, IObdDecoder<T> decoder, bool isAsync, CancellationToken cancellationToken)
+        => MeasureAsync(nameof(Query), Stopwatch.GetTimestamp(), ReadAsync(command, decoder, isAsync, cancellationToken));
+
+    private async ValueTask<Reading<T>> ReadAsync<T>(ObdCommand command, IObdDecoder<T> decoder, bool isAsync, CancellationToken cancellationToken)
         => Decode(GetMainAnswer(await RequestAsync(command, isAsync, cancellationToken).ConfigureAwait(false)), command, decoder, _scale, _logger);
 
     private async ValueTask<Reading<T>?> TryQueryAsync<T>(ObdCommand command, IObdDecoder<T> decoder, bool isAsync, CancellationToken cancellationToken)
@@ -216,7 +220,10 @@ public sealed partial class ObdClient
         }
     }
 
-    private async ValueTask<IReadOnlyList<Reading<T>>> QueryAllAsync<T>(ObdCommand command, IObdDecoder<T> decoder, bool isAsync, CancellationToken cancellationToken)
+    private ValueTask<IReadOnlyList<Reading<T>>> QueryAllAsync<T>(ObdCommand command, IObdDecoder<T> decoder, bool isAsync, CancellationToken cancellationToken)
+        => MeasureAsync(nameof(QueryAll), Stopwatch.GetTimestamp(), ReadAllAsync(command, decoder, isAsync, cancellationToken));
+
+    private async ValueTask<IReadOnlyList<Reading<T>>> ReadAllAsync<T>(ObdCommand command, IObdDecoder<T> decoder, bool isAsync, CancellationToken cancellationToken)
     {
         IReadOnlyList<EcuMessage> answers = await RequestAsync(command, isAsync, cancellationToken).ConfigureAwait(false);
         return [.. answers.OrderBy(x => x.Ecu).Select(x => Decode(x, command, decoder, _scale, _logger))];

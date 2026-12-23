@@ -41,6 +41,26 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
 {
     #region Constants
 
+    /// <summary>
+    /// The name of the <see cref="System.Diagnostics.Metrics.Meter"/> that shows how well the connection works. Tools such as <c>dotnet-counters</c> and OpenTelemetry can read it.
+    /// </summary>
+    /// <remarks>
+    /// <para>It is shared by all clients and contains no data from the car. Nothing is measured while nobody listens.</para>
+    /// <list type="table">
+    /// <item><term><c>obd.client.operations</c></term><description>The number of completed operations.</description></item>
+    /// <item><term><c>obd.client.operation.duration</c></term><description>How many seconds they took, including the time they waited for others.</description></item>
+    /// <item><term><c>obd.client.recoveries</c></term><description>
+    /// The number of problems the client has dealt with itself. The tag <c>obd.recovery.reason</c> is <c>AnswerMissing</c> after a timeout or cancelling, <c>AdapterRestarted</c> or <c>CarLost</c>.
+    /// </description></item>
+    /// </list>
+    /// <para>
+    /// The tag <c>obd.operation.name</c> is the name of the method, for example <c>Query</c>. This is also used for <c>TryQuery</c>, and <c>QueryMany</c> includes monitoring.
+    /// If an operation has failed, the tag <c>error.type</c> contains the <see cref="ObdError"/>, or the type of the exception if the connection could not be opened.
+    /// Cancelled operations are not included.
+    /// </para>
+    /// </remarks>
+    public const string MeterName = "OBD.NET";
+
     private const int PidCount = 0x100;
     private const int PidsPerBlock = 0x20;
 
@@ -92,7 +112,7 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
 
     private ObdClient(Stream stream, string connectionName, ObdClientOptions options, ILogger logger)
     {
-        this._session = new AdapterSession(stream, logger);
+        this._session = new AdapterSession(stream, logger) { Metrics = options.Metrics };
         this._connectionName = connectionName;
         this._options = options;
         this._logger = logger;
@@ -141,16 +161,21 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
 
         ObdLog.Connecting(logger, name);
         ObdClient? client = null;
+        long start = Stopwatch.GetTimestamp();
         try
         {
             client = new ObdClient(isAsync ? await connection.OpenAsync(cancellationToken).ConfigureAwait(false) : connection.Open(), name, options, logger);
             await client.InitializeAsync(isAsync, cancellationToken).ConfigureAwait(false);
+            options.Metrics.AddOperation(nameof(Connect), start);
             return client;
         }
         catch (Exception exception)
         {
             if (exception is not OperationCanceledException)
+            {
                 ObdLog.ConnectingFailed(logger, name, exception);
+                options.Metrics.AddOperation(nameof(Connect), start, exception);
+            }
 
             if (client != null)
                 await client.DisposeAsync(isAsync).ConfigureAwait(false);
@@ -262,21 +287,23 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
 
     private async ValueTask<IReadOnlyList<Pid>> GetSupportedPidsAsync(bool isAsync, CancellationToken cancellationToken)
     {
+        long start = Stopwatch.GetTimestamp();
         await EnterAsync(isAsync, cancellationToken).ConfigureAwait(false);
         try
         {
-            if (_supportedPids == null)
-            {
-                await ReadSupportedPidsAsync(PidCount - 1, isAsync, cancellationToken).ConfigureAwait(false);
-                _supportedPids = CreateSupportedPids();
-            }
-
+            _supportedPids ??= await MeasureAsync(nameof(GetSupportedPids), start, ReadAllSupportedPidsAsync(isAsync, cancellationToken)).ConfigureAwait(false);
             return Array.AsReadOnly(_supportedPids);
         }
         finally
         {
             _turn.Exit();
         }
+    }
+
+    private async ValueTask<Pid[]> ReadAllSupportedPidsAsync(bool isAsync, CancellationToken cancellationToken)
+    {
+        await ReadSupportedPidsAsync(PidCount - 1, isAsync, cancellationToken).ConfigureAwait(false);
+        return CreateSupportedPids();
     }
 
     // Reads the lists up to the one that contains the given PID.
@@ -343,6 +370,25 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
 
     // The methods with the parameter isAsync contain the logic for synchronous and asynchronous callers. If it is false, they block instead of waiting
     // and are always completed when they return.
+
+    // The start has to be taken before the task is created. Without a listener this returns the task itself.
+    private ValueTask<T> MeasureAsync<T>(string operation, long start, ValueTask<T> task) => _options.Metrics.IsEnabled ? AddOperationAsync(operation, start, task) : task;
+
+    private async ValueTask<T> AddOperationAsync<T>(string operation, long start, ValueTask<T> task)
+    {
+        try
+        {
+            T result = await task.ConfigureAwait(false);
+            _options.Metrics.AddOperation(operation, start);
+            return result;
+        }
+        catch (ObdException exception)
+        {
+            // Everything else is a wrong argument, or the app doesn't want the result anymore.
+            _options.Metrics.AddOperation(operation, start, exception);
+            throw;
+        }
+    }
 
     private async ValueTask<IReadOnlyList<EcuMessage>> RequestAsync(ObdCommand command, bool isAsync, CancellationToken cancellationToken)
     {
@@ -417,12 +463,16 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
             if (!isRestarted)
             {
                 if (_needsSetup)
+                {
                     ObdLog.CarLost(_logger);
+                    _options.Metrics.AddRecovery(RecoveryReason.CarLost);
+                }
 
                 return response;
             }
 
             ObdLog.AdapterRestarted(_logger);
+            _options.Metrics.AddRecovery(RecoveryReason.AdapterRestarted);
 
             // The answer could have been the startup banner. In this case the one of the request is still missing.
             _session.RequireSynchronization();
