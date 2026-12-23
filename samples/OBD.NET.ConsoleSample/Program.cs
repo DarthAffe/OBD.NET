@@ -59,6 +59,7 @@ try
     await ShowAllValues(client, pids, stop.Token);
     await ShowVehicleInformation(client, stop.Token);
     await ShowTroubleCodes(client, stop.Token);
+    await ShowFreezeFrames(client, stop.Token);
     await ShowLiveValues(client, pids, stop.Token);
     return 0;
 }
@@ -144,6 +145,42 @@ static async Task ShowTroubleCodes(ObdClient client, CancellationToken cancellat
     }
 
     Console.WriteLine();
+}
+
+// The values the car has saved when it has detected a problem.
+static async Task ShowFreezeFrames(ObdClient client, CancellationToken cancellationToken)
+{
+    try
+    {
+        IReadOnlyList<FreezeFrame> frames = await client.ReadFreezeFramesAsync(cancellationToken);
+        if (frames.Count == 0)
+            Console.WriteLine("Freeze frames: none");
+
+        foreach (FreezeFrame frame in frames)
+        {
+            Console.WriteLine($"Freeze frame of {frame.TroubleCode} (ECU {frame.Ecu:X}):");
+            foreach (Pid pid in frame.Pids)
+                Console.WriteLine($"  {pid.Id:X2}  {pid.Name}: {ReadSavedValue(frame, pid)}");
+        }
+    }
+    catch (ObdException exception) when (exception.Error != ObdError.ConnectionLost)
+    {
+        Console.WriteLine($"Freeze frames: {(exception.Error is ObdError.NoData or ObdError.Rejected ? "not supported" : $"failed ({exception.Error})")}");
+    }
+
+    Console.WriteLine();
+}
+
+static string ReadSavedValue(FreezeFrame frame, Pid pid)
+{
+    try
+    {
+        return frame.TryGet(pid, out object? value) ? Format(value) : "no answer";
+    }
+    catch (ObdException exception)
+    {
+        return $"failed ({exception.Error})";
+    }
 }
 
 // Here most of the PIDs are known, so the values have a type.

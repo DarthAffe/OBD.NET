@@ -306,7 +306,7 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
     private async ValueTask<Pid[]> ReadAllSupportedPidsAsync(bool isAsync, CancellationToken cancellationToken)
     {
         await ReadSupportedPidsAsync(PidCount - 1, isAsync, cancellationToken).ConfigureAwait(false);
-        return CreateSupportedPids();
+        return GetPids(Enumerable.Range(0, PidCount).Where(id => _isSupported[id] && (id % PidsPerBlock != 0)).Select(id => (byte)id));
     }
 
     // Reads the lists up to the one that contains the given PID.
@@ -327,13 +327,13 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
         _nextSupportedBlock += PidsPerBlock;
     }
 
-    private Pid[] CreateSupportedPids()
+    private Pid[] GetPids(IEnumerable<byte> ids)
     {
         Dictionary<byte, Pid> known = [];
         foreach (Pid pid in _options.Pids)
             known[pid.Id] = pid;
 
-        return [.. Enumerable.Range(0, PidCount).Where(id => _isSupported[id] && (id % PidsPerBlock != 0)).Select(id => known.GetValueOrDefault((byte)id) ?? CreateUnknownPid((byte)id))];
+        return [.. ids.Order().Select(id => known.GetValueOrDefault(id) ?? CreateUnknownPid(id))];
     }
 
     private static Pid<IReadOnlyList<byte>> CreateUnknownPid(byte id) => new(id, $"PID {id:X2}", null, d => d.Bytes.ToArray());
@@ -393,7 +393,7 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
         }
     }
 
-    private async ValueTask<IReadOnlyList<EcuMessage>> RequestAsync(ObdCommand command, bool isAsync, CancellationToken cancellationToken)
+    private async ValueTask<IReadOnlyList<EcuMessage>> RequestAsync(ObdCommand command, bool isAsync, CancellationToken cancellationToken, bool hasToBeComplete = false)
     {
         ArgumentNullException.ThrowIfNull(command);
         CheckService(command);
@@ -402,7 +402,7 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
         try
         {
             ObdResponse response = await ExecuteAsync(command, isAsync, cancellationToken).ConfigureAwait(false);
-            return GetAnswers(response, command);
+            return GetAnswers(response, command, hasToBeComplete);
         }
         finally
         {
