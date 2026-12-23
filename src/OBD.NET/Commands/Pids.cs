@@ -44,7 +44,7 @@ public static partial class Pids
         };
 
     private static Pid<Temperature> CreateCatalystTemperature(byte id, string name)
-        => new(id, name, 2, d => Temperature.FromCelsius((d.UInt16(0) / 10.0) - 40))
+        => new(id, name, 2, d => DecodeHighTemperature(d.UInt16(0)))
         {
             Range = new(Temperature.FromCelsius(-40), Temperature.FromCelsius(6513.5))
         };
@@ -82,6 +82,8 @@ public static partial class Pids
     private static Percentage DecodeSignedPercentage(byte value) => Percentage.FromPercent((value / 1.28) - 100);
 
     private static Temperature DecodeTemperature(byte value) => Temperature.FromCelsius(value - 40);
+
+    private static Temperature DecodeHighTemperature(ushort value) => Temperature.FromCelsius((value / 10.0) - 40);
 
     private static double DecodeLambda(ushort value) => value * 2 / 65536.0;
 

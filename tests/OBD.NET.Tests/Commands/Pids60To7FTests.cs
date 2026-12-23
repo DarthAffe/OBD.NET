@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using OBD.NET.Commands;
@@ -99,6 +100,7 @@ public class Pids60To7FTests
     {
         Check(Pids.DieselIntakeAirFlowPositions, 0x6A);
         Check(Pids.ThrottlePositions, 0x6C);
+        Check(Pids.WastegatePositions, 0x72);
 
         static void Check(Pid<ActuatorPositions> pid, byte id)
             => PidAssert.Decodes(pid, id,
@@ -158,6 +160,139 @@ public class Pids60To7FTests
                              ("040D00", new(Kilopascals(104), null)),
                              ("09640D", new(Kilopascals(100), Kilopascals(104))),
                              ("0CFFFF", new(Kilopascals(2040), Kilopascals(2040))));
+
+    [TestMethod]
+    public void Reads_boost_pressure_control()
+        => PidAssert.Decodes(Pids.BoostPressureControl, 0x70,
+                             ("00FFFFFFFFFFFFFFFFFF", new(null, null, null, null, null, null)),
+                             ("3F000000000000000000", new(Kilopascals(0), Kilopascals(0), BoostControlStatus.Unknown, Kilopascals(0), Kilopascals(0), BoostControlStatus.Unknown)),
+                             ("3F1900189019201C2009", new(Kilopascals(200), Kilopascals(196.5), BoostControlStatus.OpenLoop, Kilopascals(201), Kilopascals(225), BoostControlStatus.ClosedLoop)),
+                             ("07190018900000000002", new(Kilopascals(200), Kilopascals(196.5), BoostControlStatus.ClosedLoop, null, null, null)),
+                             ("2A190018901920192009", new(null, Kilopascals(196.5), null, Kilopascals(201), null, BoostControlStatus.ClosedLoop)),
+                             ("15190018901920192009", new(Kilopascals(200), null, BoostControlStatus.OpenLoop, null, Kilopascals(201), null)),
+                             ("3FFFFFFFFFFFFFFFFFFF", new(Kilopascals(2047.96875), Kilopascals(2047.96875), BoostControlStatus.Fault, Kilopascals(2047.96875), Kilopascals(2047.96875), BoostControlStatus.Fault)));
+
+    [TestMethod]
+    public void Reads_variable_geometry_turbo_control()
+        => PidAssert.Decodes(Pids.VariableGeometryTurboControl, 0x71,
+                             ("00FFFFFFFFFF", new(null, null, null, null, null, null)),
+                             ("3F0000000000", new(Percent(0), Percent(0), BoostControlStatus.Unknown, Percent(0), Percent(0), BoostControlStatus.Unknown)),
+                             ("3F336699CC06", new(Percent(20), Percent(40), BoostControlStatus.ClosedLoop, Percent(60), Percent(80), BoostControlStatus.OpenLoop)),
+                             ("2A336699CC06", new(null, Percent(40), null, Percent(60), null, BoostControlStatus.OpenLoop)),
+                             ("15336699CC06", new(Percent(20), null, BoostControlStatus.ClosedLoop, null, Percent(80), null)),
+                             ("3FFFFFFFFFFF", new(Percent(100), Percent(100), BoostControlStatus.Fault, Percent(100), Percent(100), BoostControlStatus.Fault)));
+
+    [TestMethod]
+    public void Reads_exhaust_pressures()
+        => PidAssert.Decodes(Pids.ExhaustPressures, 0x73,
+                             ("00FFFFFFFF", new(null, null)),
+                             ("0300000000", new(Kilopascals(0), Kilopascals(0))),
+                             ("0127740000", new(Kilopascals(101), null)),
+                             ("0200002774", new(null, Kilopascals(101))),
+                             ("03FFFFFFFF", new(Kilopascals(655.35), Kilopascals(655.35))));
+
+    [TestMethod]
+    public void Reads_turbocharger_speeds()
+        => PidAssert.Decodes(Pids.TurbochargerSpeeds, 0x74,
+                             ("00FFFFFFFF", new(null, null)),
+                             ("0300000000", new(RotationalSpeed.FromRevolutionsPerMinute(0), RotationalSpeed.FromRevolutionsPerMinute(0))),
+                             ("012EE00000", new(RotationalSpeed.FromRevolutionsPerMinute(120000), null)),
+                             ("0200002EE0", new(null, RotationalSpeed.FromRevolutionsPerMinute(120000))),
+                             ("03FFFFFFFF", new(RotationalSpeed.FromRevolutionsPerMinute(655350), RotationalSpeed.FromRevolutionsPerMinute(655350))));
+
+    [TestMethod]
+    public void Reads_turbocharger_temperatures()
+    {
+        Check(Pids.TurbochargerATemperatures, 0x75);
+        Check(Pids.TurbochargerBTemperatures, 0x76);
+
+        static void Check(Pid<TurbochargerTemperatures> pid, byte id)
+            => PidAssert.Decodes(pid, id,
+                                 ("00FFFFFFFFFFFF", new(null, null, null, null)),
+                                 ("0F000000000000", new(Celsius(-40), Celsius(-40), Celsius(-40), Celsius(-40))),
+                                 ("0F41A020D01CE8", new(Celsius(25), Celsius(120), Celsius(800), Celsius(700))),
+                                 ("0541A020D01CE8", new(Celsius(25), null, Celsius(800), null)),
+                                 ("0A41A020D01CE8", new(null, Celsius(120), null, Celsius(700))),
+                                 ("0FFFFFFFFFFFFF", new(Celsius(215), Celsius(215), Celsius(6513.5), Celsius(6513.5))));
+    }
+
+    [TestMethod]
+    public void Reads_charge_air_cooler_temperatures()
+        => PidAssert.Decodes(Pids.ChargeAirCoolerTemperatures, 0x77,
+                             ("00FFFFFFFF", new(null, null, null, null)),
+                             ("0F00000000", new(Celsius(-40), Celsius(-40), Celsius(-40), Celsius(-40))),
+                             ("0F292A2B2C", new(Celsius(1), Celsius(2), Celsius(3), Celsius(4))),
+                             ("05292A2B2C", new(Celsius(1), null, Celsius(3), null)),
+                             ("0A292A2B2C", new(null, Celsius(2), null, Celsius(4))),
+                             ("0FFFFFFFFF", new(Celsius(215), Celsius(215), Celsius(215), Celsius(215))));
+
+    [TestMethod]
+    public void Reads_exhaust_gas_temperatures()
+    {
+        Check(Pids.ExhaustGasTemperaturesBank1, 0x78);
+        Check(Pids.ExhaustGasTemperaturesBank2, 0x79);
+
+        static void Check(Pid<ExhaustGasTemperatures> pid, byte id)
+            => PidAssert.Decodes(pid, id,
+                                 ("00FFFFFFFFFFFFFFFF", new(null, null, null, null)),
+                                 ("0F0000000000000000", new(Celsius(-40), Celsius(-40), Celsius(-40), Celsius(-40))),
+                                 ("0F20D01CE819001518", new(Celsius(800), Celsius(700), Celsius(600), Celsius(500))),
+                                 ("0520D01CE819001518", new(Celsius(800), null, Celsius(600), null)),
+                                 ("0A20D01CE819001518", new(null, Celsius(700), null, Celsius(500))),
+                                 ("0FFFFFFFFFFFFFFFFF", new(Celsius(6513.5), Celsius(6513.5), Celsius(6513.5), Celsius(6513.5))));
+    }
+
+    [TestMethod]
+    public void Reads_particulate_filter_pressures()
+    {
+        Check(Pids.ParticulateFilterPressuresBank1, 0x7A);
+        Check(Pids.ParticulateFilterPressuresBank2, 0x7B);
+
+        static void Check(Pid<ParticulateFilterPressures> pid, byte id)
+            => PidAssert.Decodes(pid, id,
+                                 ("00FFFFFFFFFFFF", new(null, null, null)),
+                                 ("07800000000000", new(Kilopascals(-327.68), Kilopascals(0), Kilopascals(0))),
+                                 ("07FF9C27742904", new(Kilopascals(-1), Kilopascals(101), Kilopascals(105))),
+                                 ("0501F429682774", new(Kilopascals(5), null, Kilopascals(101))),
+                                 ("0201F429682774", new(null, Kilopascals(106), null)),
+                                 ("077FFFFFFFFFFF", new(Kilopascals(327.67), Kilopascals(655.35), Kilopascals(655.35))));
+    }
+
+    [TestMethod]
+    public void Reads_particulate_filter_temperatures()
+        => PidAssert.Decodes(Pids.ParticulateFilterTemperatures, 0x7C,
+                             ("00FFFFFFFFFFFFFFFF", new(null, null, null, null)),
+                             ("0F0000000000000000", new(Celsius(-40), Celsius(-40), Celsius(-40), Celsius(-40))),
+                             ("0F20D01CE819001518", new(Celsius(800), Celsius(700), Celsius(600), Celsius(500))),
+                             ("0520D01CE819001518", new(Celsius(800), null, Celsius(600), null)),
+                             ("0A20D01CE819001518", new(null, Celsius(700), null, Celsius(500))),
+                             ("0FFFFFFFFFFFFFFFFF", new(Celsius(6513.5), Celsius(6513.5), Celsius(6513.5), Celsius(6513.5))));
+
+    [TestMethod]
+    public void Reads_not_to_exceed_status()
+    {
+        Check(Pids.NoxNotToExceedStatus, 0x7D);
+        Check(Pids.ParticulateMatterNotToExceedStatus, 0x7E);
+
+        static void Check(Pid<NotToExceedStatus> pid, byte id)
+            => PidAssert.Decodes(pid, id,
+                                 ("00", new(false, false, false, false)),
+                                 ("01", new(true, false, false, false)),
+                                 ("02", new(false, true, false, false)),
+                                 ("04", new(false, false, true, false)),
+                                 ("08", new(false, false, false, true)),
+                                 ("0F", new(true, true, true, true)));
+    }
+
+    [TestMethod]
+    public void Reads_engine_run_times()
+        => PidAssert.Decodes(Pids.EngineRunTimes, 0x7F,
+                             ("00FFFFFFFFFFFFFFFFFFFFFFFF", new(null, null, null)),
+                             ("07000000000000000000000000", new(TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero)),
+                             ("070036EE8000057E4000000E10", new(TimeSpan.FromHours(1000), TimeSpan.FromHours(100), TimeSpan.FromHours(1))),
+                             ("050036EE8000057E4000000E10", new(TimeSpan.FromHours(1000), null, TimeSpan.FromHours(1))),
+                             ("020036EE8000057E4000000E10", new(null, TimeSpan.FromHours(100), null)),
+                             ("07FFFFFFFFFFFFFFFFFFFFFFFF", new(TimeSpan.FromSeconds(4294967295), TimeSpan.FromSeconds(4294967295), TimeSpan.FromSeconds(4294967295))));
 
     private static Percentage Percent(double value) => Percentage.FromPercent(value);
 
