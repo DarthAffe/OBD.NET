@@ -7,8 +7,10 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 using OBD.NET.Commands;
 using OBD.NET.Connections;
+using OBD.NET.Logging;
 using OBD.NET.Protocol;
 using OBD.NET.Units;
 using OBD.NET.Values;
@@ -60,6 +62,8 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
 
     private readonly AdapterSession _session;
     private readonly ObdClientOptions _options;
+    private readonly ILogger _logger;
+    private readonly string _connectionName;
 
     // Protects everything below. It is held for the whole duration of a request, including setting up the adapter.
     private readonly SemaphoreSlim _turn = new(1, 1);
@@ -82,10 +86,12 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
 
     #region Constructors
 
-    private ObdClient(Stream stream, ObdClientOptions options)
+    private ObdClient(Stream stream, string connectionName, ObdClientOptions options, ILogger logger)
     {
-        this._session = new AdapterSession(stream);
+        this._session = new AdapterSession(stream, logger);
+        this._connectionName = connectionName;
         this._options = options;
+        this._logger = logger;
     }
 
     #endregion
@@ -124,15 +130,26 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
         ArgumentNullException.ThrowIfNull(connection);
         cancellationToken.ThrowIfCancellationRequested();
 
-        ObdClient client = new(isAsync ? await connection.OpenAsync(cancellationToken).ConfigureAwait(false) : connection.Open(), options ?? new ObdClientOptions());
+        options ??= new ObdClientOptions();
+        ProtectedLogger logger = new(options.Logger);
+        string name = connection.Name;
+
+        ObdLog.Connecting(logger, name);
+        ObdClient? client = null;
         try
         {
+            client = new ObdClient(isAsync ? await connection.OpenAsync(cancellationToken).ConfigureAwait(false) : connection.Open(), name, options, logger);
             await client.InitializeAsync(isAsync, cancellationToken).ConfigureAwait(false);
             return client;
         }
-        catch
+        catch (Exception exception)
         {
-            await client.DisposeAsync(isAsync).ConfigureAwait(false);
+            if (exception is not OperationCanceledException)
+                ObdLog.ConnectingFailed(logger, name, exception);
+
+            if (client != null)
+                await client.DisposeAsync(isAsync).ConfigureAwait(false);
+
             throw;
         }
     }
@@ -190,6 +207,7 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
             AddSupportedPids(answers);
 
         _needsSetup = false;
+        ObdLog.CarConnected(_logger, Protocol);
     }
 
     private async ValueTask SendSettingAsync(byte[] command, bool isAsync, CancellationToken cancellationToken)
@@ -361,7 +379,14 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
             _needsSetup = isRestarted || (response.Error == ObdError.UnableToConnect);
 
             if (!isRestarted)
+            {
+                if (_needsSetup)
+                    ObdLog.CarLost(_logger);
+
                 return response;
+            }
+
+            ObdLog.AdapterRestarted(_logger);
 
             // The answer could have been the startup banner. In this case the one of the request is still missing.
             _session.RequireSynchronization();
@@ -376,10 +401,14 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
         {
             return response.GetAnswers(command.Service, command.Parameters);
         }
-        catch (ObdException exception) when (exception.Error is ObdError.UnexpectedResponse or ObdError.AdapterReset)
+        catch (ObdException exception)
         {
+            ObdLog.RequestFailed(_logger, command.Name, exception.Error);
+
             // Could be something else the adapter has sent. Without this, every following request would get the answer of the one before.
-            _session.RequireSynchronization();
+            if (exception.Error is ObdError.UnexpectedResponse or ObdError.AdapterReset)
+                _session.RequireSynchronization();
+
             throw;
         }
     }
@@ -418,6 +447,7 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
         }
         catch (Exception exception) when (exception is ArgumentException or IndexOutOfRangeException)
         {
+            ObdLog.RequestFailed(_logger, command.Name, ObdError.DataError);
             throw new ObdException(ObdError.DataError, $"The answer to '{command.Name}' is too short or contains an invalid value.", Convert.ToHexString(answer.Data.Span), exception);
         }
     }
@@ -480,6 +510,7 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
         else
             _session.Dispose();
 
+        ObdLog.Disconnected(_logger, _connectionName);
         return true;
     }
 

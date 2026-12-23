@@ -1,9 +1,12 @@
 using System;
 using System.Buffers;
+using System.Diagnostics;
 using System.IO;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
+using OBD.NET.Logging;
 
 namespace OBD.NET.Protocol;
 
@@ -48,6 +51,7 @@ internal sealed class AdapterSession : IDisposable, IAsyncDisposable
     #region Properties & Fields
 
     private readonly Stream _stream;
+    private readonly ILogger _logger;
 
     // Closes the connection if a write hangs, because that is the only way to end it.
     private readonly Timer _writeWatchdog;
@@ -90,9 +94,11 @@ internal sealed class AdapterSession : IDisposable, IAsyncDisposable
     /// Starts a session.
     /// </summary>
     /// <param name="stream">The connection to the adapter. The session disposes it.</param>
-    public AdapterSession(Stream stream)
+    /// <param name="logger">Shows what happens. It is called from several threads and must not throw.</param>
+    public AdapterSession(Stream stream, ILogger logger)
     {
         this._stream = stream;
+        this._logger = logger;
         this._writeWatchdog = new Timer(_ => Fail(new TimeoutException("The adapter does not accept any data.")));
 
         new Thread(Read) { IsBackground = true, Name = "OBD.NET" }.Start();
@@ -120,7 +126,9 @@ internal sealed class AdapterSession : IDisposable, IAsyncDisposable
         try
         {
             Synchronize(cancellationToken);
-            return GetAnswer(Exchange(request, timeout, cancellationToken), request);
+
+            long start = Stopwatch.GetTimestamp();
+            return GetAnswer(Exchange(request, timeout, cancellationToken), request, start);
         }
         finally
         {
@@ -141,7 +149,9 @@ internal sealed class AdapterSession : IDisposable, IAsyncDisposable
         try
         {
             await SynchronizeAsync(cancellationToken).ConfigureAwait(false);
-            return GetAnswer(await ExchangeAsync(request, timeout, cancellationToken).ConfigureAwait(false), request);
+
+            long start = Stopwatch.GetTimestamp();
+            return GetAnswer(await ExchangeAsync(request, timeout, cancellationToken).ConfigureAwait(false), request, start);
         }
         finally
         {
@@ -158,7 +168,7 @@ internal sealed class AdapterSession : IDisposable, IAsyncDisposable
         return [.. command, CarriageReturn];
     }
 
-    private ReadOnlyMemory<byte> GetAnswer(ExchangeResult result, ReadOnlySpan<byte> request)
+    private ReadOnlyMemory<byte> GetAnswer(ExchangeResult result, ReadOnlySpan<byte> request, long start)
     {
         // The echo of an interrupt can precede the one of the command.
         ReadOnlyMemory<byte> answer = result.Data.TrimStart((byte)' ');
@@ -166,7 +176,16 @@ internal sealed class AdapterSession : IDisposable, IAsyncDisposable
         if (HasEchoed)
             answer = answer[request.Length..];
 
-        return result.IsComplete ? answer : throw CreateTimeoutException($"The adapter has not answered the command '{Encoding.ASCII.GetString(request[..^1])}' in time.", answer);
+        ReadOnlySpan<byte> command = request[..^1];
+        long elapsedMilliseconds = (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        if (result.IsComplete)
+        {
+            ObdLog.CommandAnswered(_logger, command, elapsedMilliseconds);
+            return answer;
+        }
+
+        ObdLog.CommandTimedOut(_logger, command, elapsedMilliseconds);
+        throw CreateTimeoutException($"The adapter has not answered the command '{Encoding.ASCII.GetString(command)}' in time.", answer);
     }
 
     #endregion
@@ -181,12 +200,18 @@ internal sealed class AdapterSession : IDisposable, IAsyncDisposable
     // Makes sure that the next prompt belongs to the next command.
     private void Synchronize(CancellationToken cancellationToken)
     {
+        ThrowIfClosed();
+
         if (State == SessionState.PromptMissing)
+        {
+            ObdLog.Interrupting(_logger);
             Exchange(Interrupt, InterruptTimeout, cancellationToken);
+        }
 
         if (State == SessionState.Ready)
             return;
 
+        ObdLog.Synchronizing(_logger);
         ExchangeResult probe = Exchange(Probe, ProbeTimeout, cancellationToken);
         if (!probe.IsComplete)
             throw CreateTimeoutException("The adapter does not respond.", probe.Data);
@@ -205,12 +230,18 @@ internal sealed class AdapterSession : IDisposable, IAsyncDisposable
     // The same as above for asynchronous callers.
     private async Task SynchronizeAsync(CancellationToken cancellationToken)
     {
+        ThrowIfClosed();
+
         if (State == SessionState.PromptMissing)
+        {
+            ObdLog.Interrupting(_logger);
             await ExchangeAsync(Interrupt, InterruptTimeout, cancellationToken).ConfigureAwait(false);
+        }
 
         if (State == SessionState.Ready)
             return;
 
+        ObdLog.Synchronizing(_logger);
         ExchangeResult probe = await ExchangeAsync(Probe, ProbeTimeout, cancellationToken).ConfigureAwait(false);
         if (!probe.IsComplete)
             throw CreateTimeoutException("The adapter does not respond.", probe.Data);
@@ -232,7 +263,7 @@ internal sealed class AdapterSession : IDisposable, IAsyncDisposable
     // Writes the data, if there is any, and collects everything up to the next prompt or the timeout.
     private ExchangeResult Exchange(byte[] data, TimeSpan timeout, CancellationToken cancellationToken)
     {
-        Task<ReadOnlyMemory<byte>> answer = BeginExchange();
+        Task<ReadOnlyMemory<byte>> answer = BeginExchange(data);
         ReadOnlyMemory<byte> received;
         try
         {
@@ -256,7 +287,7 @@ internal sealed class AdapterSession : IDisposable, IAsyncDisposable
     // The same as above for asynchronous callers.
     private async Task<ExchangeResult> ExchangeAsync(byte[] data, TimeSpan timeout, CancellationToken cancellationToken)
     {
-        Task<ReadOnlyMemory<byte>> answer = BeginExchange();
+        Task<ReadOnlyMemory<byte>> answer = BeginExchange(data);
         ReadOnlyMemory<byte> received;
         try
         {
@@ -278,12 +309,15 @@ internal sealed class AdapterSession : IDisposable, IAsyncDisposable
     }
 
     // This has to happen before anything is written, because the answer can arrive before the write returns.
-    private Task<ReadOnlyMemory<byte>> BeginExchange()
+    private Task<ReadOnlyMemory<byte>> BeginExchange(byte[] data)
     {
         lock (_lock)
         {
-            if (_isDisposed || (_error != null))
-                throw CreateClosedException();
+            ThrowIfClosed();
+
+            // The missing prompt has arrived in the meantime. An idle adapter doesn't react to the interrupt, so there won't be another one.
+            if ((data == Interrupt) && (_state == SessionState.Ready))
+                return Task.FromResult<ReadOnlyMemory<byte>>(default);
 
             _received.ResetWrittenCount();
             _pending = new TaskCompletionSource<ReadOnlyMemory<byte>>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -311,6 +345,8 @@ internal sealed class AdapterSession : IDisposable, IAsyncDisposable
     // Can't be cancelled, because nobody would know how much of the command has reached the adapter.
     private void Write(byte[] data)
     {
+        ObdLog.Sent(_logger, data);
+
         _writeWatchdog.Change(WriteTimeout, Timeout.InfiniteTimeSpan);
         try
         {
@@ -331,6 +367,8 @@ internal sealed class AdapterSession : IDisposable, IAsyncDisposable
     // The same as above for asynchronous callers.
     private async Task WriteAsync(byte[] data)
     {
+        ObdLog.Sent(_logger, data);
+
         _writeWatchdog.Change(WriteTimeout, Timeout.InfiniteTimeSpan);
         try
         {
@@ -359,7 +397,11 @@ internal sealed class AdapterSession : IDisposable, IAsyncDisposable
             byte[] buffer = new byte[1024];
             int count;
             while ((count = _stream.Read(buffer)) > 0)
+            {
+                // Before anybody can react to it, so that the log has the right order.
+                ObdLog.Received(_logger, buffer.AsSpan(0, count));
                 Receive(buffer.AsSpan(0, count));
+            }
 
             Fail(new EndOfStreamException());
         }
@@ -435,11 +477,19 @@ internal sealed class AdapterSession : IDisposable, IAsyncDisposable
     // The connection is lost. There is no way to continue with this session, so it also gives the port free.
     private void Fail(Exception error)
     {
+        bool isNew;
         lock (_lock)
         {
+            isNew = !_isDisposed && (_error == null);
             _error ??= error;
-            FailPending();
         }
+
+        // Closing the stream also ends the read loop, but only the first error is the reason.
+        if (isNew)
+            ObdLog.ConnectionLost(_logger, error);
+
+        lock (_lock)
+            FailPending();
 
         CloseStream();
     }
@@ -463,6 +513,13 @@ internal sealed class AdapterSession : IDisposable, IAsyncDisposable
         {
             // Some streams throw when the adapter was unplugged. The connection is gone either way.
         }
+    }
+
+    private void ThrowIfClosed()
+    {
+        lock (_lock)
+            if (_isDisposed || (_error != null))
+                throw CreateClosedException();
     }
 
     private Exception CreateClosedException()

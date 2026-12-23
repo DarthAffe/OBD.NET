@@ -5,6 +5,8 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using OBD.NET.Protocol;
 using OBD.NET.Tests.Simulation;
@@ -36,7 +38,7 @@ public class AdapterSessionRecoveryTests
     {
         SimulatedAdapter adapter = CreateAdapter();
         adapter.Hold("0100");
-        await using AdapterSession session = new(adapter.Open());
+        await using AdapterSession session = new(adapter.Open(), NullLogger.Instance);
 
         Task<string> request = Task.Run(() => Send(session, "0100", isAsync, TimeSpan.FromMilliseconds(500)));
         await WaitUntil(() => adapter.Commands.Contains("0100"));
@@ -60,7 +62,7 @@ public class AdapterSessionRecoveryTests
     {
         SimulatedAdapter adapter = CreateAdapter();
         adapter.Hold("0100");
-        await using AdapterSession session = new(adapter.Open());
+        await using AdapterSession session = new(adapter.Open(), NullLogger.Instance);
 
         ObdException exception = await AssertFails(ObdError.Timeout, () => Send(session, "0100", isAsync, Short));
         Assert.IsNull(exception.Response);
@@ -87,11 +89,39 @@ public class AdapterSessionRecoveryTests
     [DataRow(false)]
     [DataRow(true)]
     [Timeout(Timeout, CooperativeCancellation = false)]
+    public async Task Notices_an_answer_that_arrives_right_before_the_interrupt(bool isAsync)
+    {
+        SimulatedAdapter adapter = CreateAdapter();
+        adapter.Hold("0100");
+        TestLogger logger = new(LogLevel.Warning);
+        logger.Logged = name =>
+        {
+            if (name != "Interrupting")
+                return;
+
+            adapter.Send("41 00 BE 3E B8 11\r\r>");
+            Thread.Sleep(200);
+        };
+        await using AdapterSession session = new(adapter.Open(), logger);
+
+        await AssertFails(ObdError.Timeout, () => Send(session, "0100", isAsync, Short));
+        Assert.AreEqual("41 0D 32\r\r", await Send(session, "010D", isAsync));
+        Assert.AreEqual("41 0C 1A F8\r\r", await Send(session, "010C", isAsync));
+
+        // Waiting for a second prompt would end with another probe.
+        Assert.AreEqual("ATI 0100 010D 010C", string.Join(' ', adapter.Commands));
+        Assert.AreEqual("CommandTimedOut Interrupting", logger.GetEvents(LogLevel.Trace));
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    [Timeout(Timeout, CooperativeCancellation = false)]
     public async Task Continues_after_a_lost_command(bool isAsync)
     {
         SimulatedAdapter adapter = CreateAdapter();
         adapter.Lose("0100");
-        await using AdapterSession session = new(adapter.Open());
+        await using AdapterSession session = new(adapter.Open(), NullLogger.Instance);
 
         await AssertFails(ObdError.Timeout, () => Send(session, "0100", isAsync, Short));
         Assert.AreEqual("41 0D 32\r\r", await Send(session, "010D", isAsync));
@@ -105,7 +135,7 @@ public class AdapterSessionRecoveryTests
     public async Task Continues_when_a_silent_adapter_comes_back(bool isAsync)
     {
         SimulatedAdapter adapter = CreateAdapter();
-        await using AdapterSession session = new(adapter.Open());
+        await using AdapterSession session = new(adapter.Open(), NullLogger.Instance);
         Assert.AreEqual("41 0D 32\r\r", await Send(session, "010D", isAsync));
 
         adapter.IsSilent = true;
@@ -126,7 +156,7 @@ public class AdapterSessionRecoveryTests
     {
         // Was sent before the first request.
         SimulatedAdapter adapter = CreateAdapter();
-        await using (AdapterSession session = new(adapter.Open()))
+        await using (AdapterSession session = new(adapter.Open(), NullLogger.Instance))
         {
             adapter.Send("\r\rELM327 v2.2\r\r>");
             Assert.AreEqual("41 0D 32\r\r", await Send(session, "010D", isAsync));
@@ -136,7 +166,7 @@ public class AdapterSessionRecoveryTests
         // The adapter is still starting and doesn't notice the first request.
         adapter = CreateAdapter();
         adapter.IsSilent = true;
-        await using (AdapterSession session = new(adapter.Open()))
+        await using (AdapterSession session = new(adapter.Open(), NullLogger.Instance))
         {
             Task<string> request = Task.Run(() => Send(session, "010D", isAsync));
             await WaitUntil(() => adapter.ReceivedCount > 0);
@@ -150,7 +180,7 @@ public class AdapterSessionRecoveryTests
         // The adapter sends the banner and then still answers what it received before.
         adapter = CreateAdapter();
         adapter.IsSilent = true;
-        await using (AdapterSession session = new(adapter.Open()))
+        await using (AdapterSession session = new(adapter.Open(), NullLogger.Instance))
         {
             Task<string> request = Task.Run(() => Send(session, "010D", isAsync));
             await WaitUntil(() => adapter.ReceivedCount > 0);
@@ -176,7 +206,7 @@ public class AdapterSessionRecoveryTests
         stream.Write("ATMA\r"u8);
         adapter.Send("7E8 03 41 0D 32\r");
 
-        await using AdapterSession session = new(stream);
+        await using AdapterSession session = new(stream, NullLogger.Instance);
         Assert.AreEqual("41 0D 32\r\r", await Send(session, "010D", isAsync));
         Assert.AreEqual("41 0C 1A F8\r\r", await Send(session, "010C", isAsync));
     }
@@ -188,7 +218,7 @@ public class AdapterSessionRecoveryTests
     public async Task Fails_when_the_adapter_never_stops_sending(bool isAsync)
     {
         SimulatedAdapter adapter = CreateAdapter();
-        await using AdapterSession session = new(adapter.Open());
+        await using AdapterSession session = new(adapter.Open(), NullLogger.Instance);
 
         using CancellationTokenSource source = new();
         Thread sender = new(() =>
@@ -222,7 +252,7 @@ public class AdapterSessionRecoveryTests
     {
         SimulatedAdapter adapter = CreateAdapter();
         adapter.Hold("0100");
-        await using AdapterSession session = new(adapter.Open());
+        await using AdapterSession session = new(adapter.Open(), NullLogger.Instance);
 
         using CancellationTokenSource active = new();
         using CancellationTokenSource waiting = new();
@@ -249,7 +279,7 @@ public class AdapterSessionRecoveryTests
     {
         SimulatedAdapter adapter = CreateAdapter();
         adapter.IsSilent = true;
-        await using AdapterSession session = new(adapter.Open());
+        await using AdapterSession session = new(adapter.Open(), NullLogger.Instance);
 
         using CancellationTokenSource source = new(Short);
         await Assert.ThrowsAsync<OperationCanceledException>(() => Task.Run(() => Send(session, "010D", isAsync, cancellationToken: source.Token)));
@@ -265,7 +295,7 @@ public class AdapterSessionRecoveryTests
     public async Task Fails_when_writing_fails(bool isAsync)
     {
         SimulatedAdapter adapter = CreateAdapter();
-        await using AdapterSession session = new(adapter.Open());
+        await using AdapterSession session = new(adapter.Open(), NullLogger.Instance);
         Assert.AreEqual("41 0D 32\r\r", await Send(session, "010D", isAsync));
 
         IOException cause = new("Unplugged");
@@ -284,7 +314,7 @@ public class AdapterSessionRecoveryTests
     public async Task Fails_when_writing_hangs(bool isAsync)
     {
         SimulatedAdapter adapter = CreateAdapter();
-        await using AdapterSession session = new(adapter.Open());
+        await using AdapterSession session = new(adapter.Open(), NullLogger.Instance);
         Assert.AreEqual("41 0D 32\r\r", await Send(session, "010D", isAsync));
 
         adapter.IsWriteBlocked = true;
@@ -299,7 +329,7 @@ public class AdapterSessionRecoveryTests
     public async Task Can_be_disposed_while_writing_hangs(bool isAsync)
     {
         SimulatedAdapter adapter = CreateAdapter();
-        AdapterSession session = new(adapter.Open());
+        AdapterSession session = new(adapter.Open(), NullLogger.Instance);
         Assert.AreEqual("41 0D 32\r\r", await Send(session, "010D", isAsync));
 
         adapter.IsWriteBlocked = true;
@@ -320,10 +350,10 @@ public class AdapterSessionRecoveryTests
     public async Task Closes_without_an_error_when_the_stream_throws()
     {
         SimulatedAdapter adapter = new() { DisposeError = new IOException("Unplugged") };
-        new AdapterSession(adapter.Open()).Dispose();
-        await new AdapterSession(adapter.Open()).DisposeAsync();
+        new AdapterSession(adapter.Open(), NullLogger.Instance).Dispose();
+        await new AdapterSession(adapter.Open(), NullLogger.Instance).DisposeAsync();
 
-        await using AdapterSession session = new(adapter.Open());
+        await using AdapterSession session = new(adapter.Open(), NullLogger.Instance);
         adapter.Disconnect();
         await AssertFails(ObdError.ConnectionLost, () => Send(session, "010D", true));
     }
@@ -338,7 +368,7 @@ public class AdapterSessionRecoveryTests
             for (int i = 0; i < 100; i++)
                 adapter.Respond($"01{i:X2}", $"{number} {i:X2}");
 
-            await using AdapterSession session = new(adapter.Open());
+            await using AdapterSession session = new(adapter.Open(), NullLogger.Instance);
             for (int i = 0; i < 100; i++)
                 Assert.AreEqual($"{number} {i:X2}\r\r", await Send(session, $"01{i:X2}", number % 2 == 0));
         })));
@@ -355,7 +385,7 @@ public class AdapterSessionRecoveryTests
         for (int i = 0; i < 100; i++)
             adapter.Respond($"01{i:X2}", $"41 {i:X2}");
 
-        await using AdapterSession session = new(adapter.Open());
+        await using AdapterSession session = new(adapter.Open(), NullLogger.Instance);
 
         List<string> wrong = [];
         int answered = 0;
@@ -385,7 +415,7 @@ public class AdapterSessionRecoveryTests
     public void Answers_synchronous_callers_without_the_thread_pool()
     {
         SimulatedAdapter adapter = CreateAdapter();
-        using AdapterSession session = new(adapter.Open());
+        using AdapterSession session = new(adapter.Open(), NullLogger.Instance);
 
         ThreadPool.GetMinThreads(out int minimum, out int _);
         using ManualResetEventSlim release = new();

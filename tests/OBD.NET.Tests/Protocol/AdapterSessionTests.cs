@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using OBD.NET.Protocol;
 using OBD.NET.Tests.Simulation;
@@ -32,7 +33,7 @@ public class AdapterSessionTests
     {
         SimulatedAdapter adapter = new();
         adapter.Respond("010D", "7E8 03 41 0D 32", "7E9 03 41 0D 32");
-        await using AdapterSession session = new(adapter.Open());
+        await using AdapterSession session = new(adapter.Open(), NullLogger.Instance);
 
         Assert.AreEqual("\r\rELM327 v2.2\r\r", await Send(session, "ATZ", isAsync));
         Assert.AreEqual("OK\r\r", await Send(session, "ATE0", isAsync));
@@ -48,7 +49,7 @@ public class AdapterSessionTests
     {
         SimulatedAdapter adapter = new() { MaximumReadLength = 1 };
         adapter.Respond("0902", [.. Enumerable.Repeat("7E8 10 14 49 02 01 31 32 33", 500)]);
-        await using AdapterSession session = new(adapter.Open());
+        await using AdapterSession session = new(adapter.Open(), NullLogger.Instance);
 
         Assert.AreEqual(string.Concat(Enumerable.Repeat("7E8 10 14 49 02 01 31 32 33\r", 500)) + "\r", await Send(session, "0902", isAsync));
         Assert.AreEqual("OK\r\r", await Send(session, "ATE0", isAsync));
@@ -60,7 +61,7 @@ public class AdapterSessionTests
     {
         SimulatedAdapter adapter = new();
         adapter.Hold("0100");
-        await using AdapterSession session = new(adapter.Open());
+        await using AdapterSession session = new(adapter.Open(), NullLogger.Instance);
 
         Task<string> first = Send(session, "0100", true);
         Task<string> second = Send(session, "ATI", true);
@@ -84,7 +85,7 @@ public class AdapterSessionTests
         for (int i = 0; i < 256; i++)
             adapter.Respond($"01{i:X2}", $"41 {i:X2}");
 
-        await using AdapterSession session = new(adapter.Open());
+        await using AdapterSession session = new(adapter.Open(), NullLogger.Instance);
 
         List<Task> callers = [];
         for (int i = 0; i < 8; i++)
@@ -115,7 +116,7 @@ public class AdapterSessionTests
         SynchronizationContext.SetSynchronizationContext(context);
         try
         {
-            using AdapterSession session = new(adapter.Open());
+            using AdapterSession session = new(adapter.Open(), NullLogger.Instance);
 
             // The second request also has to wait for its turn.
             adapter.Hold("0100");
@@ -147,7 +148,7 @@ public class AdapterSessionTests
     {
         SimulatedAdapter adapter = new();
         adapter.Respond("010D", "\041 0D\0 32");
-        await using AdapterSession session = new(adapter.Open());
+        await using AdapterSession session = new(adapter.Open(), NullLogger.Instance);
 
         Assert.AreEqual("41 0D 32\r\r", await Send(session, "010D", true));
     }
@@ -160,7 +161,7 @@ public class AdapterSessionTests
     {
         SimulatedAdapter adapter = new();
         adapter.Hold("0100");
-        await using AdapterSession session = new(adapter.Open());
+        await using AdapterSession session = new(adapter.Open(), NullLogger.Instance);
 
         Task<string> request = Task.Run(() => Send(session, "0100", isAsync));
         await WaitForCommand(adapter, "0100");
@@ -179,7 +180,7 @@ public class AdapterSessionTests
     {
         SimulatedAdapter adapter = new();
         adapter.Hold("0100");
-        AdapterSession session = new(adapter.Open());
+        AdapterSession session = new(adapter.Open(), NullLogger.Instance);
 
         Task<string> active = Task.Run(() => Send(session, "0100", isAsync));
         await WaitForCommand(adapter, "0100");
@@ -210,7 +211,7 @@ public class AdapterSessionTests
     public async Task Rejects_commands_with_control_characters(string command)
     {
         SimulatedAdapter adapter = new();
-        await using AdapterSession session = new(adapter.Open());
+        await using AdapterSession session = new(adapter.Open(), NullLogger.Instance);
 
         await Assert.ThrowsExactlyAsync<ArgumentException>(() => Send(session, command, false));
         await Assert.ThrowsExactlyAsync<ArgumentException>(() => Send(session, command, true));

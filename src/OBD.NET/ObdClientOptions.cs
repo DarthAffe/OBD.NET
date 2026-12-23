@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Microsoft.Extensions.Logging;
 using OBD.NET.Commands;
 
 namespace OBD.NET;
@@ -71,6 +72,23 @@ public sealed class ObdClientOptions
             field = value;
         }
     } = Commands.Pids.All;
+
+    /// <summary>
+    /// Gets the logger that shows what the client does, or <c>null</c> to log nothing, which is the default.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The connection and the protocol are logged as <see cref="LogLevel.Information"/>, timeouts and restarts as <see cref="LogLevel.Warning"/>, a lost connection as <see cref="LogLevel.Error"/>
+    /// and all commands as <see cref="LogLevel.Debug"/>.
+    /// </para>
+    /// <para>
+    /// <see cref="LogLevel.Trace"/> contains everything that is sent and received. This can include the vehicle identification number (VIN), so be careful with sharing such a log.
+    /// </para>
+    /// <para>
+    /// The logger is called from several threads, also while other threads are waiting for an answer. It must not wait for the UI thread.
+    /// </para>
+    /// </remarks>
+    public ILogger? Logger { get; init; }
 
     #endregion
 
