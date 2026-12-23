@@ -13,6 +13,7 @@ public static partial class Pids
     public static IReadOnlyList<Pid> All => field ??=
     [
         SupportedPids01To20,
+        MonitorStatus,
         FuelSystemStatus,
         CalculatedEngineLoad,
         EngineCoolantTemperature,
@@ -75,6 +76,7 @@ public static partial class Pids
         CatalystTemperatureBank1Sensor2,
         CatalystTemperatureBank2Sensor2,
         SupportedPids41To60,
+        MonitorStatusThisDriveCycle,
         ControlModuleVoltage,
         AbsoluteEngineLoad,
         CommandedLambda,

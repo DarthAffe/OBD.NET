@@ -15,6 +15,11 @@ public static partial class Pids
     public static readonly Pid<IReadOnlyList<byte>> SupportedPids41To60 = CreateSupportedPids(0x40, "Supported PIDs 41-60");
 
     /// <summary>
+    /// PID 41: The tests that are enabled and completed in the current drive cycle.
+    /// </summary>
+    public static readonly Pid<DriveCycleMonitorStatus> MonitorStatusThisDriveCycle = new(0x41, "Monitor status this drive cycle", 4, DecodeDriveCycleMonitorStatus);
+
+    /// <summary>
     /// PID 42: The supply voltage of the control module.
     /// </summary>
     public static readonly Pid<Voltage> ControlModuleVoltage = new(0x42, "Control module voltage", 2, d => Voltage.FromVolts(d.UInt16(0) / 1000.0))

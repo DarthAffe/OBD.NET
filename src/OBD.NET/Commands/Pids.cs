@@ -109,6 +109,62 @@ public static partial class Pids
 
     private static double DecodeLambda(ushort value, SensorScale scale) => scale.Sensors.Lambda is double maximum ? value * maximum / 65535.0 : DecodeLambda(value);
 
+    private static MonitorStatus DecodeMonitorStatus(ObdData data)
+    {
+        bool compressionIgnition = data.Bit(1, 3);
+        ReadinessTests supported = DecodeReadinessTests(data[1], data[2], compressionIgnition);
+
+        // Some cars also report tests as incomplete that they don't support.
+        ReadinessTests incomplete = DecodeReadinessTests(data[1] >> 4, data[3], compressionIgnition) & supported;
+
+        return new MonitorStatus(data.Bit(0, 7), data[0] & 0x7F, compressionIgnition, supported, incomplete);
+    }
+
+    private static DriveCycleMonitorStatus DecodeDriveCycleMonitorStatus(ObdData data)
+    {
+        // The first byte is reserved. A test can be disabled before it was completed, so the incomplete ones are not limited to the enabled ones.
+        bool compressionIgnition = data.Bit(1, 3);
+        return new DriveCycleMonitorStatus(compressionIgnition, DecodeReadinessTests(data[1], data[2], compressionIgnition), DecodeReadinessTests(data[1] >> 4, data[3], compressionIgnition));
+    }
+
+    // The common tests are the lowest three bits of their byte. The meaning of the other byte depends on the engine, except for the EGR.
+    private static ReadinessTests DecodeReadinessTests(int common, int specific, bool compressionIgnition)
+    {
+        ReadinessTests tests = ReadinessTests.None;
+
+        Add(common, 0, ReadinessTests.Misfire);
+        Add(common, 1, ReadinessTests.FuelSystem);
+        Add(common, 2, ReadinessTests.Components);
+        Add(specific, 7, ReadinessTests.Egr);
+
+        if (compressionIgnition)
+        {
+            Add(specific, 0, ReadinessTests.NmhcCatalyst);
+            Add(specific, 1, ReadinessTests.NoxAftertreatment);
+            Add(specific, 3, ReadinessTests.BoostPressure);
+            Add(specific, 5, ReadinessTests.ExhaustGasSensor);
+            Add(specific, 6, ReadinessTests.DieselParticulateFilter);
+        }
+        else
+        {
+            Add(specific, 0, ReadinessTests.Catalyst);
+            Add(specific, 1, ReadinessTests.HeatedCatalyst);
+            Add(specific, 2, ReadinessTests.EvaporativeSystem);
+            Add(specific, 3, ReadinessTests.SecondaryAirSystem);
+            Add(specific, 4, ReadinessTests.GasolineParticulateFilter);
+            Add(specific, 5, ReadinessTests.OxygenSensor);
+            Add(specific, 6, ReadinessTests.OxygenSensorHeater);
+        }
+
+        return tests;
+
+        void Add(int value, int bit, ReadinessTests test)
+        {
+            if ((value & (1 << bit)) != 0)
+                tests |= test;
+        }
+    }
+
     // The first byte tells which of the values the car supports. The methods starting with Read return null for the others.
 
     private static Percentage? ReadPercentage(ObdData data, int supportBit, int index)

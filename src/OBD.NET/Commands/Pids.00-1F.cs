@@ -15,6 +15,12 @@ public static partial class Pids
     public static readonly Pid<IReadOnlyList<byte>> SupportedPids01To20 = CreateSupportedPids(0x00, "Supported PIDs 01-20");
 
     /// <summary>
+    /// PID 01: The check-engine light (MIL), the number of trouble codes and the tests completed since the codes were cleared.
+    /// Every ECU only reports its own codes and tests, so use <see cref="ObdClient.QueryAll{T}(Pid{T}, System.Threading.CancellationToken)"/> to get all of them.
+    /// </summary>
+    public static readonly Pid<MonitorStatus> MonitorStatus = new(0x01, "Monitor status since codes cleared", 4, DecodeMonitorStatus);
+
+    /// <summary>
     /// PID 03: The way both fuel systems are controlled at the moment.
     /// </summary>
     public static readonly Pid<FuelSystemStatus> FuelSystemStatus = new(0x03, "Fuel system status", 2, d => new FuelSystemStatus((FuelSystemState)d[0], (FuelSystemState)d[1]));
