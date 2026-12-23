@@ -5,7 +5,7 @@ using OBD.NET.Commands;
 namespace OBD.NET.Protocol;
 
 /// <summary>
-/// Remembers how many lines the car answers a PID request with.
+/// Remembers how many lines the car answers a request with.
 /// </summary>
 /// <remarks>
 /// The adapter normally waits up to 200 ms to see if another ECU answers. If it knows how many lines to expect, it returns right after the last one.
@@ -28,7 +28,7 @@ internal sealed class AnswerCounter(TimeProvider timeProvider)
 
     #region Properties & Fields
 
-    private readonly Dictionary<ulong, Entry> _entries = [];
+    private readonly Dictionary<(byte Service, uint Ecu, ulong Parameters), Entry> _entries = [];
 
     #endregion
 
@@ -37,7 +37,7 @@ internal sealed class AnswerCounter(TimeProvider timeProvider)
     /// <summary>
     /// Returns how many lines the car will answer with, or <c>null</c> if this is not certain.
     /// </summary>
-    /// <param name="command">A request for up to six PIDs.</param>
+    /// <param name="command">A request with up to six parameters.</param>
     public int? GetExpectedLineCount(ObdCommand command)
         => _entries.TryGetValue(GetKey(command), out Entry? entry)
         && (entry.Confirmations >= RequiredConfirmations)
@@ -51,7 +51,7 @@ internal sealed class AnswerCounter(TimeProvider timeProvider)
     /// <param name="response">The answer.</param>
     public void Learn(ObdCommand command, ObdResponse response)
     {
-        ulong key = GetKey(command);
+        (byte, uint, ulong) key = GetKey(command);
         if (!IsComplete(command, response))
         {
             _entries.Remove(key);
@@ -79,7 +79,7 @@ internal sealed class AnswerCounter(TimeProvider timeProvider)
     /// <returns><c>false</c> if something could be missing.</returns>
     public bool Check(ObdCommand command, ObdResponse response)
     {
-        ulong key = GetKey(command);
+        (byte, uint, ulong) key = GetKey(command);
         if (!_entries.TryGetValue(key, out Entry? entry))
             return false;
 
@@ -107,14 +107,14 @@ internal sealed class AnswerCounter(TimeProvider timeProvider)
         return true;
     }
 
-    private static ulong GetKey(ObdCommand command)
+    private static (byte, uint, ulong) GetKey(ObdCommand command)
     {
         // The first digit is there because the PID 00 would not be visible otherwise.
-        ulong key = 1;
+        ulong parameters = 1;
         foreach (byte id in command.Parameters)
-            key = (key << 8) | id;
+            parameters = (parameters << 8) | id;
 
-        return key;
+        return (command.Service, command.Target?.RequestId ?? 0, parameters);
     }
 
     #endregion

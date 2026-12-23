@@ -20,6 +20,10 @@ public class ObdCommandTests
         Assert.AreEqual("Boost target", command.ToString());
         Assert.AreEqual(2, command.Length);
         Assert.AreEqual(0x0102, command.Decode([0x01, 0x02]));
+        Assert.IsNull(command.Target);
+
+        EcuAddress target = new(0x7E1);
+        Assert.AreSame(target, new ObdCommand<int>(0x22, [], "Test", null, _ => 0, target).Target);
     }
 
     [TestMethod]

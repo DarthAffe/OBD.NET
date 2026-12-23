@@ -8,6 +8,12 @@ namespace OBD.NET.Commands;
 /// </summary>
 public abstract class ObdCommand : IObdDecoder<object?>
 {
+    #region Constants
+
+    private const byte TroubleCodeInformationService = 0x19;
+
+    #endregion
+
     #region Properties & Fields
 
     /// <summary>
@@ -32,15 +38,25 @@ public abstract class ObdCommand : IObdDecoder<object?>
     public int? Length { get; }
 
     /// <summary>
+    /// Gets the ECU the command is meant for, or <c>null</c> if all ECUs that are responsible for emissions should answer.
+    /// </summary>
+    public EcuAddress? Target { get; }
+
+    /// <summary>
     /// Gets the text that is sent to the adapter.
     /// </summary>
     internal byte[] Request { get; }
+
+    /// <summary>
+    /// Gets the parameters an ECU repeats in its answer. For trouble codes (service 19) this is only the first one, which tells what is requested.
+    /// </summary>
+    internal ReadOnlySpan<byte> RepeatedParameters => (Service == TroubleCodeInformationService) && (_parameters.Length > 1) ? _parameters.AsSpan(0, 1) : _parameters;
 
     #endregion
 
     #region Constructors
 
-    private protected ObdCommand(byte service, ReadOnlySpan<byte> parameters, string name, int? length)
+    private protected ObdCommand(byte service, ReadOnlySpan<byte> parameters, string name, int? length, EcuAddress? target = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         if (length.HasValue)
@@ -50,6 +66,7 @@ public abstract class ObdCommand : IObdDecoder<object?>
         this._parameters = parameters.ToArray();
         this.Name = name;
         this.Length = length;
+        this.Target = target;
         this.Request = Encoding.ASCII.GetBytes($"{service:X2}{Convert.ToHexString(parameters)}");
     }
 
@@ -84,7 +101,17 @@ public abstract class ObdCommand : IObdDecoder<object?>
 /// <summary>
 /// Represents a request that can be sent to the car and knows how to read the response.
 /// </summary>
+/// <remarks>
+/// Most manufacturers offer more data than the standard defines, usually with the service 22 and a number with two bytes. These numbers, their meaning and the <see cref="EcuAddress"/> are different
+/// for each car, so they have to come from the app. Some ECUs only answer in a special diagnostic session. This is not supported, because it can change how the ECU behaves.
+/// </remarks>
 /// <typeparam name="T">The type of the value in the response.</typeparam>
+/// <example>
+/// <code>
+/// // The number, the formula and the address are only an example.
+/// public static readonly ObdCommand&lt;Temperature&gt; TransmissionTemperature = new(0x22, [0x19, 0x40], "Transmission temperature", 1, d => Temperature.FromDegreesCelsius(d[0] - 40), new EcuAddress(0x7E1));
+/// </code>
+/// </example>
 public sealed class ObdCommand<T> : ObdCommand, IObdDecoder<T>
 {
     #region Properties & Fields
@@ -101,10 +128,12 @@ public sealed class ObdCommand<T> : ObdCommand, IObdDecoder<T>
     /// <param name="service">The service (also called mode) the command belongs to.</param>
     /// <param name="parameters">The bytes that are sent after the service.</param>
     /// <param name="name">The name of the command.</param>
-    /// <param name="length">The number of data bytes in the response, not counting the repeated service and parameters, or <c>null</c> if it is unknown or differs between responses.</param>
+    /// <param name="length">The number of data bytes in the response, not counting the repeated service and parameters, or <c>null</c> if it is unknown or differs between responses.
+    /// With the service 19 only the first parameter is repeated.</param>
     /// <param name="decode">The function that reads the value from the data bytes.</param>
-    public ObdCommand(byte service, ReadOnlySpan<byte> parameters, string name, int? length, Func<ObdData, T> decode)
-        : base(service, parameters, name, length)
+    /// <param name="target">The ECU the command is meant for, or <c>null</c> if all ECUs that are responsible for emissions should answer.</param>
+    public ObdCommand(byte service, ReadOnlySpan<byte> parameters, string name, int? length, Func<ObdData, T> decode, EcuAddress? target = null)
+        : base(service, parameters, name, length, target)
     {
         ArgumentNullException.ThrowIfNull(decode);
 

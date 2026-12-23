@@ -67,6 +67,8 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
     private const int PidCount = 0x100;
     private const int PidsPerBlock = 0x20;
 
+    private const byte ManufacturerDataService = 0x22;
+
     private static readonly TimeSpan SettingTimeout = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan CloseTimeout = TimeSpan.FromSeconds(1);
 
@@ -99,6 +101,9 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
     private bool _needsSetup = true;
     private bool _canDetectRestart;
     private bool _isResponding;
+
+    // The ECU the adapter currently sends requests to, or null for all of them.
+    private EcuAddress? _target;
 
     private volatile bool _isDisposed;
 
@@ -212,6 +217,7 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
     {
         _needsSetup = true;
         _answerCounter.Clear();
+        _target = null;
 
         await SendSettingAsync(DefaultsCommand, isAsync, cancellationToken).ConfigureAwait(false);
         foreach (byte[] command in OptionalCommands)
@@ -247,9 +253,14 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
     private async ValueTask SendSettingAsync(byte[] command, bool isAsync, CancellationToken cancellationToken)
     {
         ReadOnlyMemory<byte> answer = await SendAsync(command, SettingTimeout, isAsync, cancellationToken).ConfigureAwait(false);
-        if (answer.Span.IndexOf("OK"u8) < 0)
-            throw new ObdException(ObdError.UnknownCommand, $"The adapter does not support the command '{Encoding.ASCII.GetString(command)}'.", Encoding.Latin1.GetString(answer.Span));
+        if (!IsOk(answer))
+            throw CreateUnknownCommandException(Encoding.ASCII.GetString(command), answer);
     }
+
+    private static bool IsOk(ReadOnlyMemory<byte> answer) => answer.Span.IndexOf("OK"u8) >= 0;
+
+    private static ObdException CreateUnknownCommandException(string command, ReadOnlyMemory<byte> answer)
+        => new(ObdError.UnknownCommand, $"The adapter does not support the command '{command}'.", Encoding.Latin1.GetString(answer.Span));
 
     private static ObdProtocol ParseProtocol(ReadOnlyMemory<byte> answer)
     {
@@ -413,7 +424,7 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
     // Everything that could change something in the car is refused before it reaches the adapter.
     private static void CheckService(ObdCommand command)
     {
-        if (command.Service is not (0x01 or 0x02 or 0x03 or 0x05 or 0x06 or 0x07 or 0x09 or 0x0A or 0x19 or 0x22))
+        if (command.Service is not (0x01 or 0x02 or 0x03 or 0x05 or 0x06 or 0x07 or 0x09 or 0x0A or 0x19 or ManufacturerDataService))
             throw new InvalidOperationException($"The service {command.Service:X2} of the command '{command.Name}' is not allowed, because it is not known to only read data.");
     }
 
@@ -421,12 +432,13 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
     private async ValueTask<ObdResponse> ExecuteAsync(ObdCommand command, bool isAsync, CancellationToken cancellationToken)
     {
         // Other services can have a different number of answers each time. Old cars with J1850 may not be able to handle requests that follow each other too fast.
-        if (!_canLimitAnswers || (command.Service != Pid.LiveDataService) || (command.Parameters.Length > CombinedRequest.MaximumCount) || (Protocol is ObdProtocol.J1850Pwm or ObdProtocol.J1850Vpw))
-            return await ExecuteAsync(command.Request, isAsync, cancellationToken).ConfigureAwait(false);
+        bool isPredictable = (command.Service == Pid.LiveDataService) || ((command.Service == ManufacturerDataService) && (command.Target != null));
+        if (!_canLimitAnswers || !isPredictable || (command.Parameters.Length > CombinedRequest.MaximumCount) || (Protocol is ObdProtocol.J1850Pwm or ObdProtocol.J1850Vpw))
+            return await ExecuteAsync(command.Request, isAsync, cancellationToken, command.Target).ConfigureAwait(false);
 
         if (_answerCounter.GetExpectedLineCount(command) is int lineCount)
         {
-            ObdResponse limited = await ExecuteAsync([.. command.Request, (byte)"0123456789ABCDEF"[lineCount]], isAsync, cancellationToken).ConfigureAwait(false);
+            ObdResponse limited = await ExecuteAsync([.. command.Request, (byte)"0123456789ABCDEF"[lineCount]], isAsync, cancellationToken, command.Target).ConfigureAwait(false);
             if (_answerCounter.Check(command, limited) || (limited.Error is not (null or ObdError.DataError or ObdError.UnexpectedResponse or ObdError.UnknownCommand)))
                 return limited;
 
@@ -440,13 +452,13 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
             _session.RequireSynchronization();
         }
 
-        ObdResponse response = await ExecuteAsync(command.Request, isAsync, cancellationToken).ConfigureAwait(false);
+        ObdResponse response = await ExecuteAsync(command.Request, isAsync, cancellationToken, command.Target).ConfigureAwait(false);
         _answerCounter.Learn(command, response);
         return response;
     }
 
     // Requests that change something must not be repeated, because nobody knows if the car has already received them.
-    private async ValueTask<ObdResponse> ExecuteAsync(byte[] request, bool isAsync, CancellationToken cancellationToken, bool canRepeat = true)
+    private async ValueTask<ObdResponse> ExecuteAsync(byte[] request, bool isAsync, CancellationToken cancellationToken, EcuAddress? target = null, bool canRepeat = true)
     {
         for (int i = 0; i < 2; i++)
         {
@@ -456,25 +468,22 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
             if (_needsSetup)
                 await SetUpAsync(isAsync, cancellationToken).ConfigureAwait(false);
 
-            ObdResponse response = Parse(await SendAsync(request, _options.RequestTimeout, isAsync, cancellationToken).ConfigureAwait(false));
-
-            // After a restart the adapter uses its default settings, so even an answer that looks fine can't be trusted.
-            bool isRestarted = (response.Error == ObdError.AdapterReset) || (_canDetectRestart && _session.HasEchoed);
-
-            // Without a connection to the car the adapter may search again, which takes longer than a normal request.
-            _needsSetup = isRestarted || (response.Error == ObdError.UnableToConnect);
-
-            if (!isRestarted)
+            if (await TrySelectEcuAsync(target, isAsync, cancellationToken).ConfigureAwait(false)
+             && (await TrySendAsync(request, isAsync, cancellationToken).ConfigureAwait(false) is ObdResponse response))
             {
+                // Without a connection to the car the adapter may search again, which takes longer than a normal request.
+                _needsSetup = response.Error == ObdError.UnableToConnect;
                 if (_needsSetup)
                 {
                     ObdLog.CarLost(_logger);
                     _options.Metrics.AddRecovery(RecoveryReason.CarLost);
                 }
 
-                return response;
+                // Others should not have received the request.
+                return target == null ? response : response.KeepOnly(target.ResponseId);
             }
 
+            _needsSetup = true;
             ObdLog.AdapterRestarted(_logger);
             _options.Metrics.AddRecovery(RecoveryReason.AdapterRestarted);
 
@@ -488,11 +497,21 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
         throw new ObdException(ObdError.AdapterReset, "The adapter keeps restarting. Check its power supply.");
     }
 
+    // Returns null if the adapter has restarted.
+    private async ValueTask<ObdResponse?> TrySendAsync(byte[] request, bool isAsync, CancellationToken cancellationToken)
+    {
+        ObdResponse response = Parse(await SendAsync(request, _options.RequestTimeout, isAsync, cancellationToken).ConfigureAwait(false));
+        return IsRestarted(response) ? null : response;
+    }
+
+    // After a restart the adapter uses its default settings, so even an answer that looks fine can't be trusted.
+    private bool IsRestarted(ObdResponse response) => (response.Error == ObdError.AdapterReset) || (_canDetectRestart && _session.HasEchoed);
+
     private IReadOnlyList<EcuMessage> GetAnswers(ObdResponse response, ObdCommand command, bool hasToBeComplete = false)
     {
         try
         {
-            return hasToBeComplete ? response.GetCompleteAnswers(command.Service, command.Parameters) : response.GetAnswers(command.Service, command.Parameters);
+            return hasToBeComplete ? response.GetCompleteAnswers(command.Service, command.RepeatedParameters) : response.GetAnswers(command.Service, command.RepeatedParameters);
         }
         catch (ObdException exception)
         {
@@ -566,6 +585,56 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
     }
 
     private static bool IsNotAvailable(ObdException exception) => exception.Error is ObdError.NoData or ObdError.Rejected;
+
+    #endregion
+
+    #region Methods - Addressing
+
+    // Tells the adapter which ECU the next request is for. Nothing is sent if this hasn't changed. Returns false if the adapter has restarted.
+    private async ValueTask<bool> TrySelectEcuAsync(EcuAddress? target, bool isAsync, CancellationToken cancellationToken)
+    {
+        if (_target == target)
+            return true;
+
+        if (target?.IsUsableWith(Protocol) == false)
+            throw new ObdException(ObdError.NoData, $"The car can't have an ECU with the address {target}, because it uses the protocol {Protocol}.");
+
+        // If anything goes wrong or is cancelled, nobody knows which settings the adapter uses. A normal request would then reach the wrong ECU.
+        _needsSetup = true;
+
+        if ((_target?.NeedsFilter == true) && (target?.NeedsFilter != true))
+            foreach (string command in EcuSelection.ResetCommands)
+                if (!IsOk(await SendAsync(Encoding.ASCII.GetBytes(command), SettingTimeout, isAsync, cancellationToken).ConfigureAwait(false)))
+                {
+                    // Older adapters can only reset everything at once. It is also possible that this one has restarted.
+                    _session.RequireSynchronization();
+                    await SetUpAsync(isAsync, cancellationToken).ConfigureAwait(false);
+                    break;
+                }
+
+        if (_target != target)
+        {
+            _needsSetup = true;
+            foreach (string command in EcuSelection.GetCommands(Protocol, target))
+            {
+                ReadOnlyMemory<byte> answer = await SendAsync(Encoding.ASCII.GetBytes(command), SettingTimeout, isAsync, cancellationToken).ConfigureAwait(false);
+                if (IsOk(answer))
+                    continue;
+
+                if (IsRestarted(Parse(answer)))
+                    return false;
+
+                // Could be something else the adapter has sent.
+                _session.RequireSynchronization();
+                throw CreateUnknownCommandException(command, answer);
+            }
+
+            _target = target;
+        }
+
+        _needsSetup = false;
+        return true;
+    }
 
     #endregion
 

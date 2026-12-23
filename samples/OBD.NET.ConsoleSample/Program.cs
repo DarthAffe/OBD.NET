@@ -58,6 +58,7 @@ try
     IReadOnlyList<Pid> pids = await client.GetSupportedPidsAsync(stop.Token);
     await ShowAllValues(client, pids, stop.Token);
     await ShowVehicleInformation(client, stop.Token);
+    await ShowSoftwareVersion(client, stop.Token);
     await ShowTroubleCodes(client, stop.Token);
     await ShowFreezeFrames(client, stop.Token);
     await ShowTestResults(client, stop.Token);
@@ -126,6 +127,23 @@ static async Task ShowForAllEcus<T>(ObdClient client, ObdCommand<T> command, Fun
 
 static string FormatPerformance(InUsePerformance performance)
     => $"{performance.IgnitionCount} starts, {string.Join(", ", performance.Monitors.Where(x => x.ConditionsCount > 0).Select(x => $"{x.Monitor} {x.CompletionCount}/{x.ConditionsCount}"))}";
+
+// An example for data the manufacturer defines. Most of it needs the documentation of the car, but many cars use the number F189 for the software version.
+// Here only the engine is asked. Its address depends on the protocol.
+static async Task ShowSoftwareVersion(ObdClient client, CancellationToken cancellationToken)
+{
+    EcuAddress engine = new(client.Protocol is ObdProtocol.Can29Bit500K or ObdProtocol.Can29Bit250K ? 0x18DA10F1U : 0x7E0U);
+    ObdCommand<string> softwareVersion = new(0x22, [0xF1, 0x89], "Software version of the engine", null, d => FormatText(d.Bytes), engine);
+    await ShowForAllEcus(client, softwareVersion, x => x, cancellationToken);
+    Console.WriteLine();
+}
+
+// Usually this is text, but nobody guarantees it.
+static string FormatText(ReadOnlySpan<byte> bytes)
+{
+    ReadOnlySpan<byte> text = bytes.TrimEnd((byte)0).TrimEnd((byte)' ');
+    return text.ContainsAnyExceptInRange((byte)' ', (byte)'~') ? Convert.ToHexString(bytes) : Encoding.ASCII.GetString(text);
+}
 
 static async Task ShowTroubleCodes(ObdClient client, CancellationToken cancellationToken)
 {

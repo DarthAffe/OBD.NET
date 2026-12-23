@@ -155,7 +155,7 @@ public sealed partial class ObdClient
             GetAnswers(await ExecuteAsync(pid, isAsync, cancellationToken).ConfigureAwait(false), pid);
 
             ObdLog.ClearingTroubleCodes(_logger);
-            ObdResponse response = await ExecuteAsync(ClearTroubleCodesCommand.Request, isAsync, cancellationToken, false).ConfigureAwait(false);
+            ObdResponse response = await ExecuteAsync(ClearTroubleCodesCommand.Request, isAsync, cancellationToken, canRepeat: false).ConfigureAwait(false);
             GetAnswers(response, ClearTroubleCodesCommand, true);
             ObdLog.TroubleCodesCleared(_logger);
             return true;

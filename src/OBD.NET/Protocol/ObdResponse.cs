@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 using OBD.NET.Commands;
 
@@ -100,6 +101,20 @@ internal sealed class ObdResponse(IReadOnlyList<EcuMessage> messages, ObdError? 
                 throw CreateRejectedException(message);
 
         return answers;
+    }
+
+    /// <summary>
+    /// Returns the response without the messages of other ECUs.
+    /// </summary>
+    /// <param name="ecu">The ECU that was asked.</param>
+    /// <returns>The response with the remaining messages.</returns>
+    public ObdResponse KeepOnly(uint ecu)
+    {
+        foreach (EcuMessage message in Messages)
+            if (message.Ecu != ecu)
+                return new ObdResponse([.. Messages.Where(x => x.Ecu == ecu)], Error, LineCount, text);
+
+        return this;
     }
 
     /// <summary>

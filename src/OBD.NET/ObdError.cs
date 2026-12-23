@@ -17,6 +17,7 @@ public enum ObdError
 
     /// <summary>
     /// The car has not answered (<c>NO DATA</c>). Usually it doesn't support the request, but it could also be busy.
+    /// This is also used if the protocol of the car can't reach the ECU a command is meant for.
     /// </summary>
     NoData,
 

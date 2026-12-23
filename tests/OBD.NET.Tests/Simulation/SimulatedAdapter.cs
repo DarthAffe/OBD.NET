@@ -36,6 +36,11 @@ internal sealed class SimulatedAdapter : ObdConnection
     private bool _isEchoOn = true;
     private bool _isLinefeedOn;
     private bool _areHeadersMissing;
+    private string? _header;
+    private string? _filter;
+    private string? _flowControlHeader;
+    private string? _flowControlData;
+    private bool _hasFlowControl;
     private bool _isBusy;
     private int _executionCount;
     private int _receivedCount;
@@ -51,6 +56,11 @@ internal sealed class SimulatedAdapter : ObdConnection
     /// Gets or sets a value indicating whether the adapter understands the number of expected lines at the end of a request.
     /// </summary>
     public bool CanLimitAnswers { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the adapter can remove its receive filter without losing the other settings.
+    /// </summary>
+    public bool CanResetFilter { get; set; } = true;
 
     /// <summary>
     /// Gets or sets the answer to ATDPN.
@@ -152,6 +162,14 @@ internal sealed class SimulatedAdapter : ObdConnection
         lock (_lock)
             _answers[Normalize(command)] = lines;
     }
+
+    /// <summary>
+    /// Sets the lines a single ECU answers a command with.
+    /// </summary>
+    /// <param name="header">The header the request has to be sent with, as it is given to the adapter.</param>
+    /// <param name="command">The command.</param>
+    /// <param name="lines">The lines.</param>
+    public void RespondTo(string header, string command, params string[] lines) => Respond($"{header}:{command}", lines);
 
     /// <summary>
     /// Sets the lines the adapter answers a command with, but only for the next time.
@@ -320,7 +338,16 @@ internal sealed class SimulatedAdapter : ObdConnection
     {
         string[]? answer = command.StartsWith("AT", StringComparison.Ordinal) ? ExecuteSetting(command[2..]) : null;
 
-        if (_singleAnswers.Remove(command, out string[]? lines) || _answers.TryGetValue(command, out lines))
+        // Without an own header the request reaches everyone.
+        bool isRequest = answer == null;
+        string key = isRequest && (_header != null) ? $"{_header}:{command}" : command;
+        if (_singleAnswers.Remove(key, out string[]? lines) || _answers.TryGetValue(key, out lines))
+        {
+            if (isRequest)
+                lines = Receive(lines);
+        }
+
+        if (lines != null)
             return _areHeadersMissing ? [.. lines.Select(x => x.StartsWith("7E", StringComparison.Ordinal) ? x[7..] : x)] : lines;
 
         if (answer != null)
@@ -329,12 +356,41 @@ internal sealed class SimulatedAdapter : ObdConnection
         if ((command.Length == 0) || (command.Length % 2 == 1) || !command.All(char.IsAsciiHexDigit))
             return ["?"];
 
-        string[] answers = command.StartsWith("01", StringComparison.Ordinal) ? [.. Ecus.SelectMany(x => x.Answer(Convert.FromHexString(command)[1..]))] : [];
+        string[] answers = command.StartsWith("01", StringComparison.Ordinal) && (_header == null) ? [.. Ecus.SelectMany(x => x.Answer(Convert.FromHexString(command)[1..]))] : [];
         return answers.Length > 0 ? answers : ["NO DATA"];
+    }
+
+    // Drops what a real adapter would not notice: messages with other IDs, and the rest of long answers if the ECU was not told to continue.
+    private string[] Receive(string[] lines)
+    {
+        List<string> result = [];
+        foreach (string line in lines)
+        {
+            string text = Normalize(line);
+            bool isStandardFrame = (text.Length > 3) && (text.Length % 2 == 1) && text.All(char.IsAsciiHexDigit);
+            if (isStandardFrame)
+            {
+                string id = text[..3];
+                bool isObd = id.StartsWith("7E", StringComparison.Ordinal);
+                if (_filter == null ? !isObd : _filter != id)
+                    continue;
+
+                bool canContinue = _hasFlowControl ? (_flowControlHeader == _header) && (_flowControlData == "300000") : isObd;
+                if ((text[3] == '2') && !canContinue)
+                    continue;
+            }
+
+            result.Add(line);
+        }
+
+        return result.Count > 0 ? [.. result] : ["NO DATA"];
     }
 
     private string[]? ExecuteSetting(string setting)
     {
+        if (setting.All(char.IsAsciiLetterOrDigit) && (ExecuteAddressing(setting) is bool isKnown))
+            return isKnown ? ["OK"] : ["?"];
+
         switch (setting)
         {
             case "Z" or "WS":
@@ -372,8 +428,49 @@ internal sealed class SimulatedAdapter : ObdConnection
         }
     }
 
+    // Returns null if the setting is something else.
+    private bool? ExecuteAddressing(string setting)
+    {
+        if (setting.StartsWith("SH", StringComparison.Ordinal))
+        {
+            _header = setting[2..];
+            if (_header is "7DF" or "DB33F1" or "616AF1" or "686AF1" or "C233F1")
+                _header = null;
+
+            return true;
+        }
+
+        if (setting.StartsWith("CRA", StringComparison.Ordinal))
+        {
+            _filter = setting.Length > 3 ? setting[3..] : CanResetFilter ? null : _filter;
+            return CanResetFilter || (setting.Length > 3);
+        }
+
+        if (setting.StartsWith("FCSH", StringComparison.Ordinal))
+            _flowControlHeader = setting[4..];
+        else if (setting.StartsWith("FCSD", StringComparison.Ordinal))
+            _flowControlData = setting[4..];
+        else if (setting is "FCSM0" or "FCSM1")
+        {
+            // Both have to be defined first.
+            if ((setting == "FCSM1") && ((_flowControlHeader == null) || (_flowControlData == null)))
+                return false;
+
+            _hasFlowControl = setting == "FCSM1";
+        }
+        else
+            return null;
+
+        return true;
+    }
+
     private void Reset()
     {
+        _header = null;
+        _filter = null;
+        _flowControlHeader = null;
+        _flowControlData = null;
+        _hasFlowControl = false;
         _isEchoOn = true;
         _isLinefeedOn = false;
     }
