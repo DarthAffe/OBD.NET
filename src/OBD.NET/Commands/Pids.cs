@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using OBD.NET.Units;
 using OBD.NET.Values;
@@ -53,6 +54,19 @@ public static partial class Pids
         {
             Range = new(Distance.FromKilometers(0), Distance.FromKilometers(65535))
         };
+
+    private static Pid<TimeSpan> CreateRunTime(byte id, string name)
+        => new(id, name, 2, d => TimeSpan.FromMinutes((long)d.UInt16(0)))
+        {
+            Range = new(TimeSpan.Zero, TimeSpan.FromMinutes(65535L))
+        };
+
+    // The byte of the second bank is only sent by cars that have it, so the length differs.
+    private static Pid<FuelTrimBanks1And3> CreateFuelTrimBanks1And3(byte id, string name)
+        => new(id, name, null, d => new FuelTrimBanks1And3(DecodeSignedPercentage(d[0]), d.Length > 1 ? DecodeSignedPercentage(d[1]) : null));
+
+    private static Pid<FuelTrimBanks2And4> CreateFuelTrimBanks2And4(byte id, string name)
+        => new(id, name, null, d => new FuelTrimBanks2And4(DecodeSignedPercentage(d[0]), d.Length > 1 ? DecodeSignedPercentage(d[1]) : null));
 
     private static Pid<OxygenSensorVoltage> CreateOxygenSensorVoltage(byte id, string name)
         => new(id, name, 2, d => new OxygenSensorVoltage(Voltage.FromVolts(d[0] / 200.0), d[1] == 0xFF ? null : DecodeSignedPercentage(d[1])));
