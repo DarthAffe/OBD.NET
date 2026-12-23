@@ -25,6 +25,7 @@ internal sealed class SimulatedAdapter : ObdConnection
 
     private readonly Lock _lock = new();
     private readonly Dictionary<string, string[]> _answers = [];
+    private readonly HashSet<string> _ignoredCommands = [];
     private readonly List<string> _commands = [];
     private readonly StringBuilder _input = new();
 
@@ -38,6 +39,16 @@ internal sealed class SimulatedAdapter : ObdConnection
     /// Gets or sets how many bytes a single read returns at most, to simulate answers that arrive in small pieces.
     /// </summary>
     public int MaximumReadLength { get; set; } = int.MaxValue;
+
+    /// <summary>
+    /// Gets or sets how long an asynchronous write takes. Without a delay it completes right away.
+    /// </summary>
+    public TimeSpan WriteDelay { get; set; }
+
+    /// <summary>
+    /// Gets or sets how long an asynchronous flush takes. Without a delay it completes right away.
+    /// </summary>
+    public TimeSpan FlushDelay { get; set; }
 
     /// <summary>
     /// Gets a value indicating whether someone is connected to the adapter.
@@ -79,7 +90,16 @@ internal sealed class SimulatedAdapter : ObdConnection
     }
 
     /// <summary>
-    /// Sends text that is not the answer to a command. Nothing is added to it.
+    /// Leaves a command without an answer and a prompt. Use <see cref="Send"/> to answer it later.
+    /// </summary>
+    public void Ignore(string command)
+    {
+        lock (_lock)
+            _ignoredCommands.Add(Normalize(command));
+    }
+
+    /// <summary>
+    /// Sends text without waiting for a command. Nothing is added to it.
     /// </summary>
     public void Send(string text)
     {
@@ -145,6 +165,8 @@ internal sealed class SimulatedAdapter : ObdConnection
             command = _commands.LastOrDefault(string.Empty);
 
         _commands.Add(command);
+        if (_ignoredCommands.Contains(command))
+            return;
 
         StringBuilder output = new();
         foreach (string line in GetAnswer(command))
