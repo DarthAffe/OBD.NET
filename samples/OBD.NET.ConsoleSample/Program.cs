@@ -57,6 +57,7 @@ try
 
     IReadOnlyList<Pid> pids = await client.GetSupportedPidsAsync(stop.Token);
     await ShowAllValues(client, pids, stop.Token);
+    await ShowVehicleInformation(client, stop.Token);
     await ShowTroubleCodes(client, stop.Token);
     await ShowLiveValues(client, pids, stop.Token);
     return 0;
@@ -93,6 +94,36 @@ static async Task ShowAllValues(ObdClient client, IReadOnlyList<Pid> pids, Cance
 
     Console.WriteLine();
 }
+
+// The vehicle identification number is left out on purpose, so that it doesn't end up in the log. An app can read it with client.ReadVinAsync().
+static async Task ShowVehicleInformation(ObdClient client, CancellationToken cancellationToken)
+{
+    await ShowForAllEcus(client, VehicleInformation.EcuName, x => x, cancellationToken);
+    await ShowForAllEcus(client, VehicleInformation.CalibrationIds, x => string.Join(", ", x), cancellationToken);
+    await ShowForAllEcus(client, VehicleInformation.CalibrationVerificationNumbers, x => string.Join(", ", x.Select(y => $"{y:X8}")), cancellationToken);
+    await ShowForAllEcus(client, VehicleInformation.GasolineInUsePerformance, FormatPerformance, cancellationToken);
+    await ShowForAllEcus(client, VehicleInformation.DieselInUsePerformance, FormatPerformance, cancellationToken);
+    Console.WriteLine();
+}
+
+static async Task ShowForAllEcus<T>(ObdClient client, ObdCommand<T> command, Func<T, string> format, CancellationToken cancellationToken)
+{
+    string text;
+    try
+    {
+        IReadOnlyList<Reading<T>> readings = await client.QueryAllAsync(command, cancellationToken);
+        text = string.Join("; ", readings.Select(x => $"{format(x.Value)} (ECU {x.Ecu:X})"));
+    }
+    catch (ObdException exception) when (exception.Error != ObdError.ConnectionLost)
+    {
+        text = exception.Error is ObdError.NoData or ObdError.Rejected ? "not supported" : $"failed ({exception.Error})";
+    }
+
+    Console.WriteLine($"{command.Name}: {text}");
+}
+
+static string FormatPerformance(InUsePerformance performance)
+    => $"{performance.IgnitionCount} starts, {string.Join(", ", performance.Monitors.Where(x => x.ConditionsCount > 0).Select(x => $"{x.Monitor} {x.CompletionCount}/{x.ConditionsCount}"))}";
 
 static async Task ShowTroubleCodes(ObdClient client, CancellationToken cancellationToken)
 {
