@@ -1,0 +1,156 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Ports;
+using System.Linq;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using OBD.NET;
+using OBD.NET.Commands;
+using OBD.NET.ConsoleSample;
+using OBD.NET.Serial;
+using OBD.NET.Units;
+
+// Reads everything the car supports once and then shows some live values.
+// Everything is read-only. The log contains the unchanged data of the car, so look through it before you share it.
+
+// Not every console shows characters such as the degree sign otherwise.
+Console.OutputEncoding = Encoding.UTF8;
+
+string? portName = null;
+string? logFile = null;
+int baudRate = 38400;
+for (int i = 0; i < args.Length; i++)
+{
+    if ((args[i] == "--log") && (i + 1 < args.Length))
+        logFile = args[++i];
+    else if ((args[i] == "--baud") && (i + 1 < args.Length) && int.TryParse(args[i + 1], out baudRate) && (baudRate > 0))
+        i++;
+    else if ((portName == null) && !args[i].StartsWith('-'))
+        portName = args[i];
+    else
+        return ShowUsage();
+}
+
+if (portName == null)
+    return ShowUsage();
+
+using CancellationTokenSource stop = new();
+Console.CancelKeyPress += (_, e) =>
+{
+    // Closes the connection properly instead of ending the process.
+    e.Cancel = true;
+    stop.Cancel();
+};
+
+try
+{
+    using FileLogger? logger = logFile == null ? null : new FileLogger(logFile);
+
+    Console.WriteLine($"Connecting to {portName}. This can take a while. Press Ctrl+C to stop.");
+    await using ObdClient client = await ObdClient.ConnectAsync(new SerialConnection(portName, baudRate), new ObdClientOptions { Logger = logger }, stop.Token);
+    Console.WriteLine($"Connected. The protocol is {client.Protocol}.");
+    Console.WriteLine();
+
+    IReadOnlyList<Pid> pids = await client.GetSupportedPidsAsync(stop.Token);
+    await ShowAllValues(client, pids, stop.Token);
+    await ShowLiveValues(client, pids, stop.Token);
+    return 0;
+}
+catch (OperationCanceledException)
+{
+    Console.WriteLine();
+    Console.WriteLine("Stopped.");
+    return 0;
+}
+catch (Exception exception) when (exception is ObdException or IOException or UnauthorizedAccessException or ArgumentException)
+{
+    Console.WriteLine();
+    Console.WriteLine($"Failed: {exception.Message}");
+    return 1;
+}
+
+static int ShowUsage()
+{
+    Console.WriteLine("Usage: OBD.NET.ConsoleSample <port> [--baud <speed>] [--log <file>]");
+    Console.WriteLine();
+
+    string[] ports = [.. SerialPort.GetPortNames().Distinct().Order()];
+    Console.WriteLine(ports.Length == 0 ? "This computer has no serial ports." : $"Ports of this computer: {string.Join(", ", ports)}");
+    return 1;
+}
+
+// The PIDs are only known at runtime here, so the values are objects.
+static async Task ShowAllValues(ObdClient client, IReadOnlyList<Pid> pids, CancellationToken cancellationToken)
+{
+    Console.WriteLine($"The car supports {pids.Count} PIDs:");
+    foreach (Pid pid in pids)
+        Console.WriteLine($"  {pid.Id:X2}  {pid.Name}: {await ReadValue(client, pid, cancellationToken)}");
+
+    Console.WriteLine();
+}
+
+// Here most of the PIDs are known, so the values have a type.
+static async Task ShowLiveValues(ObdClient client, IReadOnlyList<Pid> pids, CancellationToken cancellationToken)
+{
+    Console.WriteLine("Live values, press Ctrl+C to stop:");
+
+    Pid[] others = [.. new Pid[] { Pids.EngineCoolantTemperature, Pids.IntakeManifoldAbsolutePressure, Pids.MassAirFlow, Pids.TransmissionGear }.Intersect(pids)];
+    while (true)
+    {
+        string line;
+        try
+        {
+            RotationalSpeed engine = (await client.QueryAsync(Pids.EngineSpeed, cancellationToken)).Value;
+            Speed speed = (await client.QueryAsync(Pids.VehicleSpeed, cancellationToken)).Value;
+            line = $"{engine.RevolutionsPerMinute:0} rpm | {speed.KilometersPerHour:0} km/h";
+
+            foreach (Pid pid in others)
+                line += $" | {await ReadValue(client, pid, cancellationToken)}";
+        }
+        catch (ObdException exception) when (exception.Error != ObdError.ConnectionLost)
+        {
+            // The client recovers by itself, so it is fine to just try again.
+            line = exception.Message;
+        }
+
+        ShowLine(line);
+    }
+}
+
+static async Task<string> ReadValue(ObdClient client, Pid pid, CancellationToken cancellationToken)
+{
+    try
+    {
+        Reading<object?>? reading = await client.TryQueryAsync(pid, cancellationToken);
+        return reading.HasValue ? Format(reading.Value.Value) : "no answer";
+    }
+    catch (ObdException exception) when (exception.Error != ObdError.ConnectionLost)
+    {
+        return $"failed ({exception.Error})";
+    }
+}
+
+static string Format(object? value) => value switch
+{
+    null => "not available",
+    // Values the library doesn't know.
+    IEnumerable<byte> bytes => Convert.ToHexString([.. bytes]),
+    IEnumerable values => string.Join(", ", values.Cast<object?>().Select(Format)),
+    _ => value.ToString() ?? ""
+};
+
+// Replaces the last line, except if the output goes to a file.
+static void ShowLine(string text)
+{
+    if (Console.IsOutputRedirected)
+    {
+        Console.WriteLine(text);
+        return;
+    }
+
+    int width = Math.Max(Console.WindowWidth - 1, 1);
+    Console.Write($"\r{(text.Length > width ? text[..width] : text.PadRight(width))}");
+}

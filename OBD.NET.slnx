@@ -5,6 +5,9 @@
     <File Path="LICENSE" />
     <File Path="README.md" />
   </Folder>
+  <Folder Name="/samples/">
+    <Project Path="samples/OBD.NET.ConsoleSample/OBD.NET.ConsoleSample.csproj" />
+  </Folder>
   <Folder Name="/src/">
     <Project Path="src/OBD.NET.Serial/OBD.NET.Serial.csproj" />
     <Project Path="src/OBD.NET/OBD.NET.csproj" />
