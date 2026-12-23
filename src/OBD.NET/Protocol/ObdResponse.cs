@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Text;
+using OBD.NET.Commands;
 
 namespace OBD.NET.Protocol;
 
@@ -9,8 +10,9 @@ namespace OBD.NET.Protocol;
 /// </summary>
 /// <param name="messages">The complete messages, in the order they were finished.</param>
 /// <param name="error">The problem that was found, or <c>null</c>. There can still be messages, for example if only the answer of one ECU was damaged.</param>
+/// <param name="lineCount">The number of lines with data.</param>
 /// <param name="text">The unchanged text of the adapter.</param>
-internal sealed class ObdResponse(IReadOnlyList<EcuMessage> messages, ObdError? error, ReadOnlyMemory<byte> text)
+internal sealed class ObdResponse(IReadOnlyList<EcuMessage> messages, ObdError? error, int lineCount, ReadOnlyMemory<byte> text)
 {
     #region Constants
 
@@ -32,6 +34,11 @@ internal sealed class ObdResponse(IReadOnlyList<EcuMessage> messages, ObdError? 
     /// Gets the problem that was found, or <c>null</c>. There can still be messages, for example if only the answer of one ECU was damaged.
     /// </summary>
     public ObdError? Error { get; } = error;
+
+    /// <summary>
+    /// Gets the number of lines with data. A long message has several.
+    /// </summary>
+    public int LineCount { get; } = lineCount;
 
     #endregion
 
@@ -69,6 +76,15 @@ internal sealed class ObdResponse(IReadOnlyList<EcuMessage> messages, ObdError? 
 
         throw CreateException(ObdError.UnexpectedResponse, GetDescription(ObdError.UnexpectedResponse));
     }
+
+    /// <summary>
+    /// Checks if a message starts like an answer to a request for one or several PIDs.
+    /// </summary>
+    /// <param name="message">The data of the message.</param>
+    /// <param name="command">The request.</param>
+    /// <returns><c>true</c> if the first PID of the message was requested.</returns>
+    public static bool IsPidAnswer(ReadOnlySpan<byte> message, ObdCommand command)
+        => (message.Length >= 2) && (message[0] == command.Service + PositiveResponseOffset) && command.Parameters.Contains(message[1]);
 
     private ObdException CreateException(ObdError error, string message) => new(error, message, text.IsEmpty ? null : Encoding.Latin1.GetString(text.Span));
 

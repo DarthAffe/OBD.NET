@@ -97,18 +97,21 @@ static async Task ShowLiveValues(ObdClient client, IReadOnlyList<Pid> pids, Canc
 {
     Console.WriteLine("Live values, press Ctrl+C to stop:");
 
+    // Reading them together is much faster than one after the other.
     Pid[] others = [.. new Pid[] { Pids.EngineCoolantTemperature, Pids.IntakeManifoldAbsolutePressure, Pids.MassAirFlow, Pids.TransmissionGear }.Intersect(pids)];
+    Pid[] all = [Pids.EngineSpeed, Pids.VehicleSpeed, .. others];
     while (true)
     {
         string line;
         try
         {
-            RotationalSpeed engine = (await client.QueryAsync(Pids.EngineSpeed, cancellationToken)).Value;
-            Speed speed = (await client.QueryAsync(Pids.VehicleSpeed, cancellationToken)).Value;
+            ObdReadings readings = await client.QueryManyAsync(all, cancellationToken);
+            RotationalSpeed engine = readings.Get(Pids.EngineSpeed).Value;
+            Speed speed = readings.Get(Pids.VehicleSpeed).Value;
             line = $"{engine.RevolutionsPerMinute:0} rpm | {speed.KilometersPerHour:0} km/h";
 
             foreach (Pid pid in others)
-                line += $" | {await ReadValue(client, pid, cancellationToken)}";
+                line += $" | {(readings.TryGet(pid, out Reading<object?> reading) ? Format(reading.Value) : "no answer")}";
         }
         catch (ObdException exception) when (exception.Error != ObdError.ConnectionLost)
         {

@@ -9,7 +9,7 @@ public abstract class Pid : ObdCommand
 {
     #region Constants
 
-    private const byte LiveDataService = 0x01;
+    internal const byte LiveDataService = 0x01;
 
     #endregion
 

@@ -53,6 +53,7 @@ internal static class ResponseParser
     private static ObdResponse Parse(ReadOnlyMemory<byte> answer, List<EcuMessage> messages, IMessageAssembler assembler)
     {
         ObdError? error = null;
+        int lineCount = 0;
 
         ReadOnlySpan<byte> remaining = answer.Span;
         while (!remaining.IsEmpty)
@@ -68,7 +69,10 @@ internal static class ResponseParser
             if (line.ContainsAnyExcept(FrameCharacters))
                 lineError = GetError(line);
             else
+            {
                 lineError = assembler.TryAdd(line) ? null : ObdError.DataError;
+                lineCount++;
+            }
 
             // The first problem is usually the cause of the others, but after a restart the adapter has to be set up again.
             if (lineError == ObdError.AdapterReset)
@@ -81,7 +85,7 @@ internal static class ResponseParser
             error ??= ObdError.DataError;
 
         RemovePendingResponses(messages);
-        return new ObdResponse(messages, error, answer);
+        return new ObdResponse(messages, error, lineCount, answer);
     }
 
     // The adapter shows this while it tries the protocols or wakes up the bus. The answer can follow in the same line.

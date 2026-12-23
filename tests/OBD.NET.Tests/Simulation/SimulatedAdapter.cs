@@ -43,6 +43,16 @@ internal sealed class SimulatedAdapter : ObdConnection
     public override string Name => "Simulator";
 
     /// <summary>
+    /// Gets the ECUs that answer PIDs without a line set by <see cref="Respond"/>. They have to be added before connecting.
+    /// </summary>
+    public List<SimulatedEcu> Ecus { get; } = [];
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the adapter understands the number of expected lines at the end of a request.
+    /// </summary>
+    public bool CanLimitAnswers { get; set; } = true;
+
+    /// <summary>
     /// Gets or sets the answer to ATDPN.
     /// </summary>
     public string Protocol { get; set; } = "A6";
@@ -268,6 +278,15 @@ internal sealed class SimulatedAdapter : ObdConnection
 
         _commands.Add(command);
         _executionCount++;
+
+        // An additional digit tells how many lines to wait for.
+        int limit = int.MaxValue;
+        if ((command.Length % 2 == 1) && command.All(char.IsAsciiHexDigit) && CanLimitAnswers)
+        {
+            limit = Convert.ToInt32(command[^1..], 16);
+            command = command[..^1];
+        }
+
         if (_lostCommands.Contains(command))
             return;
 
@@ -276,7 +295,7 @@ internal sealed class SimulatedAdapter : ObdConnection
             return;
 
         StringBuilder output = new();
-        foreach (string line in GetAnswer(command))
+        foreach (string line in GetAnswer(command).Take(limit))
             output.Append(line).Append(LineEnd);
 
         output.Append(LineEnd).Append('>');
@@ -307,7 +326,11 @@ internal sealed class SimulatedAdapter : ObdConnection
         if (answer != null)
             return answer;
 
-        return (command.Length > 0) && command.All(char.IsAsciiHexDigit) ? ["NO DATA"] : ["?"];
+        if ((command.Length == 0) || (command.Length % 2 == 1) || !command.All(char.IsAsciiHexDigit))
+            return ["?"];
+
+        string[] answers = command.StartsWith("01", StringComparison.Ordinal) ? [.. Ecus.SelectMany(x => x.Answer(Convert.FromHexString(command)[1..]))] : [];
+        return answers.Length > 0 ? answers : ["NO DATA"];
     }
 
     private string[]? ExecuteSetting(string setting)

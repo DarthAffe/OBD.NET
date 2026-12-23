@@ -90,6 +90,11 @@ public sealed class ObdClientOptions
     /// </remarks>
     public ILogger? Logger { get; init; }
 
+    /// <summary>
+    /// Gets the clock. Tests use this to let time pass.
+    /// </summary>
+    internal TimeProvider TimeProvider { get; init; } = TimeProvider.System;
+
     #endregion
 
     #region Methods

@@ -71,6 +71,8 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
     private int _nextSupportedBlock;
     private Pid[]? _supportedPids;
     private SensorScale _scale;
+    private readonly AnswerCounter _answerCounter;
+    private bool _canLimitAnswers = true;
     private bool _needsSetup = true;
     private bool _canDetectRestart;
     private bool _isIdle;
@@ -82,6 +84,8 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
     /// </summary>
     public ObdProtocol Protocol { get; private set; }
 
+    private bool IsCan => Protocol >= ObdProtocol.Can11Bit500K;
+
     #endregion
 
     #region Constructors
@@ -92,6 +96,7 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
         this._connectionName = connectionName;
         this._options = options;
         this._logger = logger;
+        this._answerCounter = new AnswerCounter(options.TimeProvider);
     }
 
     #endregion
@@ -171,13 +176,14 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
             return default;
 
         IReadOnlyList<EcuMessage> answers = await ReadIfAvailableAsync(pid, isAsync, cancellationToken).ConfigureAwait(false);
-        return answers.Count > 0 ? Decode<T>(GetMainAnswer(answers), pid, pid).Value : default;
+        return answers.Count > 0 ? Decode<T>(GetMainAnswer(answers), pid, pid, default, _logger).Value : default;
     }
 
     // Brings the adapter into a known state and connects it to the car. This is also needed after the adapter has restarted or lost the car.
     private async ValueTask SetUpAsync(bool isAsync, CancellationToken cancellationToken)
     {
         _needsSetup = true;
+        _answerCounter.Clear();
 
         await SendSettingAsync(DefaultsCommand, isAsync, cancellationToken).ConfigureAwait(false);
         foreach (byte[] command in OptionalCommands)
@@ -285,7 +291,7 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
     {
         Pid<IReadOnlyList<byte>> block = GetSupportedPidsBlock(_nextSupportedBlock);
         foreach (EcuMessage answer in answers)
-            foreach (byte id in Decode<IReadOnlyList<byte>>(answer, block, block).Value)
+            foreach (byte id in Decode<IReadOnlyList<byte>>(answer, block, block, default, _logger).Value)
                 _isSupported[id] = true;
 
         _nextSupportedBlock += PidsPerBlock;
@@ -365,12 +371,39 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
     // Has to be called by the one whose turn it is.
     private async ValueTask<ObdResponse> ExecuteAsync(ObdCommand command, bool isAsync, CancellationToken cancellationToken)
     {
+        // Other services can have a different number of answers each time. Old cars with J1850 may not be able to handle requests that follow each other too fast.
+        if (!_canLimitAnswers || (command.Service != Pid.LiveDataService) || (command.Parameters.Length > CombinedRequest.MaximumCount) || (Protocol is ObdProtocol.J1850Pwm or ObdProtocol.J1850Vpw))
+            return await ExecuteAsync(command.Request, isAsync, cancellationToken).ConfigureAwait(false);
+
+        if (_answerCounter.GetExpectedLineCount(command) is int lineCount)
+        {
+            ObdResponse limited = await ExecuteAsync([.. command.Request, (byte)"0123456789ABCDEF"[lineCount]], isAsync, cancellationToken).ConfigureAwait(false);
+            if (_answerCounter.Check(command, limited) || (limited.Error is not (null or ObdError.DataError or ObdError.UnexpectedResponse or ObdError.UnknownCommand)))
+                return limited;
+
+            // Adapters before version 1.3 don't know this.
+            if (limited.Error == ObdError.UnknownCommand)
+                _canLimitAnswers = false;
+
+            ObdLog.AnswerCountChanged(_logger, command.Name);
+
+            // The prompt could belong to something else, so the real answer could still arrive.
+            _session.RequireSynchronization();
+        }
+
+        ObdResponse response = await ExecuteAsync(command.Request, isAsync, cancellationToken).ConfigureAwait(false);
+        _answerCounter.Learn(command, response);
+        return response;
+    }
+
+    private async ValueTask<ObdResponse> ExecuteAsync(byte[] request, bool isAsync, CancellationToken cancellationToken)
+    {
         for (int i = 0; i < 2; i++)
         {
             if (_needsSetup)
                 await SetUpAsync(isAsync, cancellationToken).ConfigureAwait(false);
 
-            ObdResponse response = Parse(await SendAsync(command.Request, _options.RequestTimeout, isAsync, cancellationToken).ConfigureAwait(false));
+            ObdResponse response = Parse(await SendAsync(request, _options.RequestTimeout, isAsync, cancellationToken).ConfigureAwait(false));
 
             // After a restart the adapter uses its default settings, so even an answer that looks fine can't be trusted. It is safe to ask again, because all requests only read.
             bool isRestarted = (response.Error == ObdError.AdapterReset) || (_canDetectRestart && _session.HasEchoed);
@@ -439,15 +472,15 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
         _ => ResponseParser.ParseCan(answer)
     };
 
-    private Reading<T> Decode<T>(EcuMessage answer, ObdCommand command, IObdDecoder<T> decoder)
+    internal static Reading<T> Decode<T>(EcuMessage answer, ObdCommand command, IObdDecoder<T> decoder, SensorScale scale, ILogger logger)
     {
         try
         {
-            return new Reading<T>(decoder.Decode(answer.Data.Span, _scale), answer.Ecu);
+            return new Reading<T>(decoder.Decode(answer.Data.Span, scale), answer.Ecu);
         }
         catch (Exception exception) when (exception is ArgumentException or IndexOutOfRangeException)
         {
-            ObdLog.RequestFailed(_logger, command.Name, ObdError.DataError);
+            ObdLog.RequestFailed(logger, command.Name, ObdError.DataError);
             throw new ObdException(ObdError.DataError, $"The answer to '{command.Name}' is too short or contains an invalid value.", Convert.ToHexString(answer.Data.Span), exception);
         }
     }

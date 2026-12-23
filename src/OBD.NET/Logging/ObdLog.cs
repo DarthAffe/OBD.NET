@@ -71,6 +71,12 @@ internal static partial class ObdLog
     [LoggerMessage(22, LogLevel.Debug, "Checking that the adapter is idle.")]
     public static partial void Synchronizing(ILogger logger);
 
+    [LoggerMessage(23, LogLevel.Debug, "The answer to '{Name}' is not the usual one. Asking again to see if an ECU is missing.")]
+    public static partial void AnswerCountChanged(ILogger logger, string name);
+
+    [LoggerMessage(24, LogLevel.Debug, "The answer to '{Name}' contains no usable value for {Count} of the PIDs. Asking for them separately.")]
+    public static partial void CombinedAnswerIncomplete(ILogger logger, string name, int count);
+
     #endregion
 
     #region Methods - Raw traffic
