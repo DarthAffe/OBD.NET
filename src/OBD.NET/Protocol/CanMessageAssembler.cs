@@ -8,7 +8,7 @@ namespace OBD.NET.Protocol;
 /// Joins CAN frames to messages, as defined by ISO 15765-2. Frames of several ECUs can be mixed.
 /// </summary>
 /// <param name="messages">The list complete messages are added to.</param>
-internal sealed class CanMessageAssembler(List<EcuMessage> messages)
+internal sealed class CanMessageAssembler(List<EcuMessage> messages) : IMessageAssembler
 {
     #region Constants
 
@@ -26,20 +26,11 @@ internal sealed class CanMessageAssembler(List<EcuMessage> messages)
 
     private readonly List<PartialMessage> _partialMessages = [];
 
-    /// <summary>
-    /// Gets a value indicating whether there are messages with missing frames.
-    /// </summary>
-    public bool HasPartialMessages => _partialMessages.Count > 0;
-
     #endregion
 
     #region Methods
 
-    /// <summary>
-    /// Adds a frame.
-    /// </summary>
-    /// <param name="line">The hexadecimal digits of the ID and the data, with or without spaces.</param>
-    /// <returns><c>false</c> if the frame is damaged, or if it shows that an earlier one is missing.</returns>
+    /// <inheritdoc />
     public bool TryAdd(ReadOnlySpan<byte> line)
     {
         Span<byte> digits = stackalloc byte[MaximumDigits];
@@ -77,6 +68,9 @@ internal sealed class CanMessageAssembler(List<EcuMessage> messages)
 
         return TryAdd(id, bytes[sizeof(uint)..((offset + count) / 2)]);
     }
+
+    /// <inheritdoc />
+    public bool TryComplete() => _partialMessages.Count == 0;
 
     private bool TryAdd(uint id, ReadOnlySpan<byte> data) => (data[0] >> 4) switch
     {

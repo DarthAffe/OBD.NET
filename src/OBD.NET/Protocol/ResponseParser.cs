@@ -25,7 +25,33 @@ internal static class ResponseParser
     public static ObdResponse ParseCan(ReadOnlyMemory<byte> answer)
     {
         List<EcuMessage> messages = [];
-        CanMessageAssembler assembler = new(messages);
+        return Parse(answer, messages, new CanMessageAssembler(messages));
+    }
+
+    /// <summary>
+    /// Reads the answer of a car that uses SAE J1850 (PWM or VPW). This never fails, problems are part of the result.
+    /// </summary>
+    /// <param name="answer">The text up to the prompt, without the echo of the command.</param>
+    /// <returns>The messages and the problems that were found.</returns>
+    public static ObdResponse ParseJ1850(ReadOnlyMemory<byte> answer)
+    {
+        List<EcuMessage> messages = [];
+        return Parse(answer, messages, new SerialMessageAssembler(messages, true));
+    }
+
+    /// <summary>
+    /// Reads the answer of a car that uses the K line (ISO 9141-2 or ISO 14230-4, also known as KWP2000). This never fails, problems are part of the result.
+    /// </summary>
+    /// <param name="answer">The text up to the prompt, without the echo of the command.</param>
+    /// <returns>The messages and the problems that were found.</returns>
+    public static ObdResponse ParseKLine(ReadOnlyMemory<byte> answer)
+    {
+        List<EcuMessage> messages = [];
+        return Parse(answer, messages, new SerialMessageAssembler(messages, false));
+    }
+
+    private static ObdResponse Parse(ReadOnlyMemory<byte> answer, List<EcuMessage> messages, IMessageAssembler assembler)
+    {
         ObdError? error = null;
 
         ReadOnlySpan<byte> remaining = answer.Span;
@@ -51,18 +77,29 @@ internal static class ResponseParser
                 error ??= lineError;
         }
 
-        if (assembler.HasPartialMessages)
+        if (!assembler.TryComplete())
             error ??= ObdError.DataError;
 
         RemovePendingResponses(messages);
         return new ObdResponse(messages, error, answer);
     }
 
-    // The adapter shows this while it tries the protocols. The answer can follow in the same line.
+    // The adapter shows this while it tries the protocols or wakes up the bus. The answer can follow in the same line.
     private static ReadOnlySpan<byte> RemoveProgress(ReadOnlySpan<byte> line)
     {
         line = line.Trim((byte)' ');
-        return line.StartsWith("SEARCHING"u8) ? line["SEARCHING".Length..].TrimStart(". "u8) : line;
+        if (line.StartsWith("SEARCHING"u8))
+            line = line["SEARCHING".Length..].TrimStart(". "u8);
+
+        if (!line.StartsWith("BUS INIT"u8))
+            return line;
+
+        ReadOnlySpan<byte> result = line["BUS INIT".Length..].TrimStart(":. "u8);
+        if (result.StartsWith("OK"u8))
+            return result["OK".Length..].TrimStart((byte)' ');
+
+        // The text is needed to tell what has failed.
+        return result.StartsWith("ERROR"u8) ? line : result;
     }
 
     // Uses Contains, because some messages can have a prefix or follow the damaged data they belong to.
@@ -74,7 +111,7 @@ internal static class ResponseParser
         if (Contains(line, "NO DATA"u8))
             return ObdError.NoData;
 
-        if (Contains(line, "UNABLE TO CONNECT"u8))
+        if (Contains(line, "UNABLE TO CONNECT"u8) || Contains(line, "BUS INIT"u8))
             return ObdError.UnableToConnect;
 
         if (Contains(line, "DATA ERROR"u8) || Contains(line, "RX ERROR"u8))

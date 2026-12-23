@@ -26,7 +26,8 @@ public enum ObdError
     Rejected,
 
     /// <summary>
-    /// The adapter could not find a protocol the car understands (<c>UNABLE TO CONNECT</c>). Often the ignition is off.
+    /// The adapter could not find a protocol the car understands, or could not wake up its bus (<c>UNABLE TO CONNECT</c> or <c>BUS INIT: ...ERROR</c>).
+    /// Often the ignition is off.
     /// </summary>
     UnableToConnect,
 

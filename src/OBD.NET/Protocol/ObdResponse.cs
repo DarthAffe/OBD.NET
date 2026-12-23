@@ -42,7 +42,7 @@ internal sealed class ObdResponse(IReadOnlyList<EcuMessage> messages, ObdError? 
     /// </summary>
     /// <param name="service">The requested service.</param>
     /// <param name="parameters">The bytes that were sent after the service.</param>
-    /// <returns>At least one message. Check <see cref="Error"/> if it matters that no ECU is missing.</returns>
+    /// <returns>At least one message. With older protocols, an ECU can send several, for example if it has more than three trouble codes. Check <see cref="Error"/> if it matters that no ECU is missing.</returns>
     /// <exception cref="ObdException">There is no answer to the request.</exception>
     public IReadOnlyList<EcuMessage> GetAnswers(byte service, ReadOnlySpan<byte> parameters)
     {
@@ -65,7 +65,7 @@ internal sealed class ObdResponse(IReadOnlyList<EcuMessage> messages, ObdError? 
             throw CreateException(error, GetDescription(error));
 
         if (rejection is EcuMessage rejected)
-            throw CreateException(ObdError.Rejected, $"The ECU {rejected.Ecu:X} has rejected the request with the code 0x{rejected.Data.Span[2]:X2}.");
+            throw CreateException(ObdError.Rejected, $"The ECU {rejected.Ecu:X} has rejected the request with the code 0x{rejected.Data.Span[^1]:X2}."); // J1850 repeats the request before the code.
 
         throw CreateException(ObdError.UnexpectedResponse, GetDescription(ObdError.UnexpectedResponse));
     }
