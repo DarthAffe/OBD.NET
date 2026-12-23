@@ -163,6 +163,96 @@ public class Pids80To9FTests
                              ("090109C4022710", new(new(true, false, null), new(null, null, Percent(100)))),
                              ("0F007FFF008000", new(new(false, false, Percent(327.67)), new(false, false, Percent(-327.68)))));
 
+    [TestMethod]
+    public void Reads_wwh_obd_vehicle_information()
+        => PidAssert.Decodes(Pids.WwhObdVehicleInformation, 0x90,
+                             ("000000", new(IndicatorDisplayStrategy.Nondiscriminatory, IndicatorStatus.Off, true, TimeSpan.Zero)),
+                             ("450064", new(IndicatorDisplayStrategy.Discriminatory, IndicatorStatus.OnDemand, false, TimeSpan.FromHours(100))),
+                             ("090064", new(IndicatorDisplayStrategy.Discriminatory, IndicatorStatus.Brief, true, TimeSpan.FromHours(100))),
+                             ("0C0064", new(IndicatorDisplayStrategy.Nondiscriminatory, IndicatorStatus.Continuous, true, TimeSpan.FromHours(100))),
+                             ("380064", new(IndicatorDisplayStrategy.Nondiscriminatory, IndicatorStatus.Error, true, TimeSpan.FromHours(100))),
+                             ("030064", new(null, IndicatorStatus.Off, true, TimeSpan.FromHours(100))),
+                             ("3C0064", new(IndicatorDisplayStrategy.Nondiscriminatory, null, true, TimeSpan.FromHours(100))),
+                             ("FFFFFF", new(null, null, false, TimeSpan.FromHours(65535))));
+
+    [TestMethod]
+    public void Reads_wwh_obd_ecu_information()
+        => PidAssert.Decodes(Pids.WwhObdEcuInformation, 0x91,
+                             ("0000000000", new(IndicatorStatus.Off, TimeSpan.Zero, TimeSpan.Zero)),
+                             ("01006400C8", new(IndicatorStatus.OnDemand, TimeSpan.FromHours(100), TimeSpan.FromHours(200))),
+                             ("02006400C8", new(IndicatorStatus.Brief, TimeSpan.FromHours(100), TimeSpan.FromHours(200))),
+                             ("03006400C8", new(IndicatorStatus.Continuous, TimeSpan.FromHours(100), TimeSpan.FromHours(200))),
+                             ("0E006400C8", new(IndicatorStatus.Error, TimeSpan.FromHours(100), TimeSpan.FromHours(200))),
+                             ("FFFFFFFFFF", new(null, TimeSpan.FromHours(65535), TimeSpan.FromHours(65535))));
+
+    [TestMethod]
+    public void Reads_diesel_fuel_control_status()
+        => PidAssert.Decodes(Pids.DieselFuelControlStatus, 0x92,
+                             ("00FF", new(new(null, null, null, null), new(null, null, null, null))),
+                             ("FF00", new(new(false, false, false, false), new(false, false, false, false))),
+                             ("FF21", new(new(true, false, false, false), new(false, true, false, false))),
+                             ("FF84", new(new(false, false, true, false), new(false, false, false, true))),
+                             ("5AFF", new(new(null, true, null, true), new(true, null, true, null))),
+                             ("FFFF", new(new(true, true, true, true), new(true, true, true, true))));
+
+    [TestMethod]
+    public void Reads_cumulative_continuous_indicator_time()
+        => PidAssert.Decodes(Pids.CumulativeContinuousIndicatorTime, 0x93,
+                             ("00FFFF", null),
+                             ("010000", TimeSpan.Zero),
+                             ("0103E8", TimeSpan.FromHours(1000)),
+                             ("01FFFF", TimeSpan.FromHours(65535)));
+
+    [TestMethod]
+    public void Reads_nox_inducement_status()
+        => PidAssert.Decodes(Pids.NoxInducementStatus, 0x94,
+                             ("00FFFFFFFFFFFFFFFFFFFFFF", new(null, null, null, null, null, null, null, null, null)),
+                             ("3F0000000000000000000000", new(false, InducementLevelStatus.Inactive, InducementLevelStatus.Inactive, InducementLevelStatus.Inactive, TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero)),
+                             ("3F0D000A0014001E00280032", new(true, InducementLevelStatus.Active, InducementLevelStatus.Enabled, InducementLevelStatus.Inactive, TimeSpan.FromHours(10), TimeSpan.FromHours(20), TimeSpan.FromHours(30), TimeSpan.FromHours(40), TimeSpan.FromHours(50))),
+                             ("1572000A0014001E00280032", new(false, InducementLevelStatus.Enabled, InducementLevelStatus.Active, null, null, TimeSpan.FromHours(20), null, TimeSpan.FromHours(40), null)),
+                             ("2A47000A0014001E00280032", new(null, null, InducementLevelStatus.Inactive, InducementLevelStatus.Active, TimeSpan.FromHours(10), null, TimeSpan.FromHours(30), null, TimeSpan.FromHours(50))),
+                             ("3FFFFFFFFFFFFFFFFFFFFFFF", new(true, null, null, null, TimeSpan.FromHours(65535), TimeSpan.FromHours(65535), TimeSpan.FromHours(65535), TimeSpan.FromHours(65535), TimeSpan.FromHours(65535))));
+
+    [TestMethod]
+    public void Reads_exhaust_gas_temperatures()
+    {
+        Check(Pids.ExhaustGasTemperaturesBank1Sensors5To8, 0x98);
+        Check(Pids.ExhaustGasTemperaturesBank2Sensors5To8, 0x99);
+
+        static void Check(Pid<ExhaustGasTemperaturesSensors5To8> pid, byte id)
+            => PidAssert.Decodes(pid, id,
+                                 ("00FFFFFFFFFFFFFFFF", new(null, null, null, null)),
+                                 ("0F0000000000000000", new(Celsius(-40), Celsius(-40), Celsius(-40), Celsius(-40))),
+                                 ("0F0578096015181900", new(Celsius(100), Celsius(200), Celsius(500), Celsius(600))),
+                                 ("050578096015181900", new(Celsius(100), null, Celsius(500), null)),
+                                 ("0A0578096015181900", new(null, Celsius(200), null, Celsius(600))),
+                                 ("0FFFFFFFFFFFFFFFFF", new(Celsius(6513.5), Celsius(6513.5), Celsius(6513.5), Celsius(6513.5))));
+    }
+
+    [TestMethod]
+    public void Reads_oxygen_concentrations_of_sensors_3_and_4()
+        => PidAssert.Decodes(Pids.OxygenConcentrationsSensors3And4, 0x9C,
+                             ("00FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF", new(new(null, null), new(null, null), new(null, null), new(null, null))),
+                             ("FF00000000000000000000000000000000", new(new(Percent(0), 0), new(Percent(0), 0), new(Percent(0), 0), new(Percent(0), 0))),
+                             ("FF333366669999CCCC1000200030004000", new(new(Percent(20), 0.5), new(Percent(40), 1), new(Percent(60), 1.5), new(Percent(80), 2))),
+                             ("21333366669999CCCC1000200030004000", new(new(Percent(20), null), new(null, 1), new(null, null), new(null, null))),
+                             ("84333366669999CCCC1000200030004000", new(new(null, null), new(null, null), new(Percent(60), null), new(null, 2))),
+                             ("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF", new(new(Percent(100), 7.9998779296875), new(Percent(100), 7.9998779296875), new(Percent(100), 7.9998779296875), new(Percent(100), 7.9998779296875))));
+
+    [TestMethod]
+    public void Reads_fuel_mass_rates()
+        => PidAssert.Decodes(Pids.FuelMassRates, 0x9D,
+                             ("00000000", new(GramsPerSecond(0), GramsPerSecond(0))),
+                             ("0019004B", new(GramsPerSecond(0.5), GramsPerSecond(1.5))),
+                             ("FFFFFFFF", new(GramsPerSecond(1310.7), GramsPerSecond(1310.7))));
+
+    [TestMethod]
+    public void Reads_exhaust_mass_flow()
+        => PidAssert.HasRange(Pids.ExhaustMassFlow, 0x9E,
+                              ("0000", KilogramsPerHour(0)),
+                              ("01F4", KilogramsPerHour(100)),
+                              ("FFFF", KilogramsPerHour(13107)));
+
     private static Percentage Percent(double value) => Percentage.FromPercent(value);
 
     private static Temperature Celsius(double value) => Temperature.FromCelsius(value);
@@ -170,6 +260,10 @@ public class Pids80To9FTests
     private static Pressure Kilopascals(double value) => Pressure.FromKilopascals(value);
 
     private static Distance Kilometers(double value) => Distance.FromKilometers(value);
+
+    private static MassFlow GramsPerSecond(double value) => MassFlow.FromGramsPerSecond(value);
+
+    private static MassFlow KilogramsPerHour(double value) => MassFlow.FromKilogramsPerHour(value);
 
     private static VolumeFlow LitersPerHour(double value) => VolumeFlow.FromLitersPerHour(value);
 
