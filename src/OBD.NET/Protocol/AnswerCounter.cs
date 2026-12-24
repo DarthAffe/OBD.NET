@@ -10,6 +10,7 @@ namespace OBD.NET.Protocol;
 /// <remarks>
 /// The adapter normally waits up to 200 ms to see if another ECU answers. If it knows how many lines to expect, it returns right after the last one.
 /// A number that is too small would hide an ECU, so it is only used after the car has answered the same way several times, and it is checked again regularly.
+/// The regular check isn't needed if only a single ECU is asked, because there is no other one to hide. A longer answer of the same ECU is noticed without it, because its end is missing.
 /// </remarks>
 /// <param name="timeProvider">The clock.</param>
 internal sealed class AnswerCounter(TimeProvider timeProvider)
@@ -42,7 +43,7 @@ internal sealed class AnswerCounter(TimeProvider timeProvider)
         => _entries.TryGetValue(GetKey(command), out Entry? entry)
         && (entry.Confirmations >= RequiredConfirmations)
         && (entry.LineCount <= MaximumLineCount)
-        && (timeProvider.GetElapsedTime(entry.Timestamp) < ValidTime) ? entry.LineCount : null;
+        && ((command.Target != null) || (timeProvider.GetElapsedTime(entry.Timestamp) < ValidTime)) ? entry.LineCount : null;
 
     /// <summary>
     /// Remembers an answer the adapter has waited for as long as possible.

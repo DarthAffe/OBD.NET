@@ -202,6 +202,60 @@ public class TargetTests
         Assert.AreEqual(2, adapter.Commands.Count(x => x == "220C2"));
     }
 
+    // Without a target the number is only valid for a short time, because another ECU could start to answer.
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    [Timeout(Timeout, CooperativeCancellation = false)]
+    public async Task Keeps_the_number_of_lines_for_rare_requests(bool isAsync)
+    {
+        ManualTimeProvider time = new();
+        SimulatedAdapter adapter = CreateAdapter();
+        adapter.RespondTo("7E1", "221940", "7E9 04 62 19 40 5A");
+        using ObdClient client = ObdClient.Connect(adapter, new ObdClientOptions { TimeProvider = time });
+        ObdCommand<byte> command = CreateCommand(Transmission);
+        int count = adapter.Commands.Count;
+
+        for (int i = 0; i < 4; i++)
+        {
+            Assert.AreEqual(0x5A, (isAsync ? await client.QueryAsync(command) : client.Query(command)).Value);
+            time.Elapsed += TimeSpan.FromHours(1);
+        }
+
+        Assert.AreEqual("ATSH7E1 221940 221940 2219401 2219401", string.Join(' ', adapter.Commands.Skip(count)));
+
+        // It could be a different car.
+        adapter.Restart(null);
+        Assert.AreEqual(0x5A, client.Query(command).Value);
+        Assert.AreEqual("221940", adapter.Commands[^1]);
+    }
+
+    [TestMethod]
+    [Timeout(Timeout, CooperativeCancellation = false)]
+    public void Notices_if_the_answer_has_a_different_length()
+    {
+        ManualTimeProvider time = new();
+        SimulatedAdapter adapter = CreateAdapter();
+        adapter.RespondTo("7E1", "22F189", "7E9 05 62 F1 89 58 59");
+        using ObdClient client = ObdClient.Connect(adapter, new ObdClientOptions { TimeProvider = time });
+        ObdCommand<string> command = CreateTextCommand(Transmission);
+        client.Query(command);
+        client.Query(command);
+        time.Elapsed += TimeSpan.FromHours(1);
+        int count = adapter.Commands.Count;
+
+        adapter.RespondTo("7E1", "22F189", "7E9 10 0B 62 F1 89 30 31 32", "7E9 21 33 34 35 36 37 55 55");
+        for (int i = 0; i < 3; i++)
+            Assert.AreEqual("01234567", client.Query(command).Value);
+
+        // Nothing is missing if the answer is shorter, so it isn't asked for twice.
+        adapter.RespondTo("7E1", "22F189", "7E9 05 62 F1 89 58 59");
+        for (int i = 0; i < 2; i++)
+            Assert.AreEqual("XY", client.Query(command).Value);
+
+        Assert.AreEqual("22F1891 22F189 22F189 22F1892 22F1892 22F189", string.Join(' ', adapter.Commands.Skip(count).Where(x => x.StartsWith("22", StringComparison.Ordinal))));
+    }
+
     // Nobody knows which ECUs feel responsible.
     [TestMethod]
     [Timeout(Timeout, CooperativeCancellation = false)]
