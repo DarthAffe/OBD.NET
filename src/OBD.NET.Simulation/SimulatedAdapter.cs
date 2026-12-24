@@ -34,6 +34,7 @@ public sealed class SimulatedAdapter : ObdConnection
 
     internal const string Version = "ELM327 v2.2";
     private const string NoData = "NO DATA";
+    private const string UnableToConnect = "UNABLE TO CONNECT";
 
     #endregion
 
@@ -119,6 +120,27 @@ public sealed class SimulatedAdapter : ObdConnection
             field = value;
         }
     }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the ignition of the car is on. This is the default. It can be changed at any time, for example to see how an app handles a parked car.
+    /// </summary>
+    /// <remarks>
+    /// While the ignition is off, every request fails with <see cref="ObdError.UnableToConnect"/>, including those with an answer from <see cref="Respond"/>. The adapter still has power, so its own commands work.
+    /// With a real car this can look different. Some ECUs still answer for a while, and the adapter could also report <see cref="ObdError.NoData"/> or <see cref="ObdError.BusError"/>.
+    /// </remarks>
+    public bool IsIgnitionOn
+    {
+        get
+        {
+            lock (_lock)
+                return field;
+        }
+        set
+        {
+            lock (_lock)
+                field = value;
+        }
+    } = true;
 
     /// <summary>
     /// Gets or sets a value indicating whether the adapter understands the number of expected lines at the end of a request.
@@ -312,7 +334,16 @@ public sealed class SimulatedAdapter : ObdConnection
     }
 
     /// <summary>
-    /// Behaves as if the power was gone for a moment. All settings are lost, so there are also no headers until they are turned on again.
+    /// Restarts the adapter as if its power was gone for a moment, for example because the engine was started. The connection stays open.
+    /// </summary>
+    /// <remarks>
+    /// The adapter loses its settings and doesn't finish the current command. The client notices this and sets it up again.
+    /// The answers set with <see cref="Respond"/>, the <see cref="Ecus"/> and the <see cref="Commands"/> are kept.
+    /// </remarks>
+    public void Restart() => Restart(Version);
+
+    /// <summary>
+    /// Restarts the adapter with another text than usual, or without any. There are also no headers until they are turned on again.
     /// </summary>
     internal void Restart(string? banner)
     {
@@ -473,7 +504,7 @@ public sealed class SimulatedAdapter : ObdConnection
         output.Append(LineEnd).Append('>');
 
         TimeSpan delay = CommandDelay + ecuDelay + (AnswerDelay?.Invoke() ?? TimeSpan.Zero);
-        if (IsRequest(command) && ((lines.Length < limit) || (lines is [NoData])))
+        if (IsRequest(command) && ((lines.Length < limit) || (lines is [NoData or UnableToConnect])))
             delay += WaitingTime;
 
         if (delay == TimeSpan.Zero)
@@ -484,7 +515,7 @@ public sealed class SimulatedAdapter : ObdConnection
 
     private void StartMonitoring()
     {
-        if (!_busMessages.TryDequeue(out string[]? lines))
+        if (!IsIgnitionOn || !_busMessages.TryDequeue(out string[]? lines))
             return;
 
         StringBuilder output = new();
@@ -523,6 +554,9 @@ public sealed class SimulatedAdapter : ObdConnection
     {
         ecuDelay = TimeSpan.Zero;
         string[]? answer = command.StartsWith("AT", StringComparison.Ordinal) ? ExecuteSetting(command[2..]) : null;
+
+        if (!IsIgnitionOn && IsRequest(command))
+            return [UnableToConnect];
 
         // Without an own header the request reaches everyone.
         bool isRequest = answer == null;
@@ -613,7 +647,7 @@ public sealed class SimulatedAdapter : ObdConnection
                 return ["12.6V"];
 
             case "IGN":
-                return ["ON"];
+                return [IsIgnitionOn ? "ON" : "OFF"];
 
             case "E0" or "E1":
                 _isEchoOn = AlwaysEchoes || (setting == "E1");

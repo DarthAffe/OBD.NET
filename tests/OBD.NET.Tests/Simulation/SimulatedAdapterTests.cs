@@ -233,6 +233,8 @@ public class SimulatedAdapterTests
     [DataRow("ecu", "010C", false)]
     [DataRow("ecu", "01051", false)]
     [DataRow("ecu", "03", false)]
+    [DataRow("ignition", "ATRV", false)]
+    [DataRow("ignition", "01051", true)]
     [Timeout(Timeout, CooperativeCancellation = false)]
     public void Delays_only_what_needs_time(string kind, string command, bool isDelayed)
     {
@@ -245,7 +247,8 @@ public class SimulatedAdapterTests
         Request(stream, "ATE0\r");
 
         adapter.CommandDelay = kind == "command" ? delay : TimeSpan.Zero;
-        adapter.WaitingTime = kind == "waiting" ? delay : TimeSpan.Zero;
+        adapter.WaitingTime = kind is "waiting" or "ignition" ? delay : TimeSpan.Zero;
+        adapter.IsIgnitionOn = kind != "ignition";
         long start = Stopwatch.GetTimestamp();
         string answer = Request(stream, $"{command}\r");
 
@@ -275,6 +278,122 @@ public class SimulatedAdapterTests
         Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => new SimulatedAdapter { CommandDelay = delay });
         Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => new SimulatedAdapter { WaitingTime = delay });
         Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => new SimulatedEcu(0x7E8) { AnswerDelay = delay });
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    [Timeout(Timeout, CooperativeCancellation = false)]
+    public async Task Does_not_reach_the_car_without_ignition(bool isAsync)
+    {
+        EcuAddress engine = new(0x7E0);
+        ObdCommand<byte> command = new(0x22, [0x19, 0x40], "Own", 1, d => d[0], engine);
+        SimulatedAdapter adapter = new() { IsIgnitionOn = false };
+        adapter.Ecus.Add(new SimulatedEcu(0x7E8) { Values = { [0x0D] = [50] }, ManufacturerValues = { [0x1940] = [0x5A] } });
+        adapter.Respond("03", "7E8 04 43 01 03 01");
+
+        await AssertIsOff(async () => _ = isAsync ? await ObdClient.ConnectAsync(adapter) : ObdClient.Connect(adapter));
+        adapter.IsIgnitionOn = true;
+        using ObdClient client = isAsync ? await ObdClient.ConnectAsync(adapter) : ObdClient.Connect(adapter);
+
+        for (int i = 0; i < 2; i++)
+        {
+            Assert.IsTrue(isAsync ? await client.ReadIgnitionStateAsync() : client.ReadIgnitionState());
+            Assert.AreEqual(50, (isAsync ? await client.QueryAsync(Pids.VehicleSpeed) : client.Query(Pids.VehicleSpeed)).Value.KilometersPerHour);
+            Assert.AreEqual(0x5A, (isAsync ? await client.QueryAsync(command) : client.Query(command)).Value);
+            Assert.HasCount(1, isAsync ? await client.ReadTroubleCodesAsync() : client.ReadTroubleCodes());
+
+            adapter.IsIgnitionOn = false;
+            Assert.IsFalse(adapter.IsIgnitionOn);
+            await AssertIsOff(async () => _ = isAsync ? await client.QueryAsync(Pids.VehicleSpeed) : client.Query(Pids.VehicleSpeed));
+            await AssertIsOff(async () => _ = isAsync ? await client.QueryManyAsync([Pids.VehicleSpeed], engine) : client.QueryMany([Pids.VehicleSpeed], engine));
+            await AssertIsOff(async () => _ = isAsync ? await client.QueryAsync(command) : client.Query(command));
+            await AssertIsOff(async () => _ = isAsync ? await client.ReadTroubleCodesAsync() : client.ReadTroubleCodes());
+
+            // The adapter itself still works.
+            Assert.IsFalse(isAsync ? await client.ReadIgnitionStateAsync() : client.ReadIgnitionState());
+            Assert.AreEqual(12.6, (isAsync ? await client.ReadBatteryVoltageAsync() : client.ReadBatteryVoltage()).Volts, 1e-9);
+            adapter.IsIgnitionOn = true;
+        }
+
+        static async Task AssertIsOff(Func<Task> action) => Assert.AreEqual(ObdError.UnableToConnect, (await Assert.ThrowsExactlyAsync<ObdException>(action)).Error);
+    }
+
+    [TestMethod]
+    [Timeout(Timeout, CooperativeCancellation = false)]
+    public void Only_requests_need_the_ignition()
+    {
+        SimulatedAdapter adapter = new() { IsIgnitionOn = false };
+        adapter.Respond("0902", "7E8 02 49 02");
+        adapter.RespondOnce("010D", "7E8 03 41 0D 32");
+        adapter.Monitor("123 01");
+        using Stream stream = adapter.Open();
+        Request(stream, "ATE0\r");
+
+        Assert.AreEqual("UNABLE TO CONNECT\r\r>", Request(stream, "0902\r"));
+        Assert.AreEqual("UNABLE TO CONNECT\r\r>", Request(stream, "010D1\r"));
+        Assert.AreEqual("OFF\r\r>", Request(stream, "ATIGN\r"));
+        Assert.AreEqual("?\r\r>", Request(stream, "hello\r"));
+        Assert.AreEqual("OK\r\r>", Request(stream, "ATCF123\r"));
+        Assert.AreEqual("OK\r\r>", Request(stream, "ATCM7FF\r"));
+
+        // Nothing happens on the bus until the ignition is on.
+        stream.Write("ATMA\r"u8);
+        Assert.AreEqual("STOPPED\r\r>", Request(stream, "\r"));
+
+        adapter.IsIgnitionOn = true;
+        stream.Write("ATMA\r"u8);
+        Assert.StartsWith("123 01", Request(stream, "\r"));
+        Request(stream, "ATD\r");
+        Request(stream, "ATE0\r");
+        Assert.AreEqual("7E8 03 41 0D 32\r\r>", Request(stream, "010D\r"));
+        Assert.AreEqual("7E8 02 49 02\r\r>", Request(stream, "0902\r"));
+    }
+
+    [TestMethod]
+    [Timeout(Timeout, CooperativeCancellation = false)]
+    public void Loses_its_settings_when_it_restarts()
+    {
+        SimulatedAdapter adapter = new();
+        adapter.Ecus.Add(new SimulatedEcu(0x7E9) { Values = { [0x0D] = [50] } });
+        adapter.Restart(); // nobody is connected
+        using Stream stream = adapter.Open();
+
+        Request(stream, "ATE0\r");
+        Request(stream, "ATSH7E0\r");
+        Assert.AreEqual("NO DATA\r\r>", Request(stream, "010D\r"));
+
+        adapter.Restart();
+        Assert.AreEqual($"\r\r{SimulatedAdapter.Version}\r\r>", Request(stream, ""));
+        Assert.StartsWith("010D\r7E9", Request(stream, "010D\r"));
+        Assert.AreEqual("ATE0 ATSH7E0 010D 010D", string.Join(' ', adapter.Commands));
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    [Timeout(Timeout, CooperativeCancellation = false)]
+    public async Task The_client_continues_after_a_restart(bool isRequestRunning)
+    {
+        SimulatedAdapter adapter = new();
+        SimulatedEcu ecu = new(0x7E8) { Values = { [0x0D] = [50] }, ManufacturerValues = { [0x1940] = [0x5A] } };
+        adapter.Ecus.Add(ecu);
+        ObdCommand<byte> command = new(0x22, [0x19, 0x40], "Own", 1, d => d[0], new EcuAddress(0x7E0));
+        using ObdClient client = ObdClient.Connect(adapter);
+        Assert.AreEqual(0x5A, client.Query(command).Value);
+        int count = adapter.Commands.Count;
+
+        // The answer to the running request would take much longer than the test.
+        ecu.AnswerDelay = isRequestRunning ? TimeSpan.FromMinutes(1) : TimeSpan.Zero;
+        Task<Reading<byte>>? request = isRequestRunning ? client.QueryAsync(command) : null;
+        while (isRequestRunning && (adapter.Commands.Count == count))
+            await Task.Delay(1);
+
+        ecu.AnswerDelay = TimeSpan.Zero;
+        adapter.Restart();
+        Assert.AreEqual(0x5A, (request == null ? client.Query(command) : await request).Value);
+        Assert.AreEqual(50, client.Query(Pids.VehicleSpeed).Value.KilometersPerHour);
+        Assert.AreEqual(1, adapter.Commands.Skip(count).Count(x => x == "ATD"));
     }
 
     [TestMethod]

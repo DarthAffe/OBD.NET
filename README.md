@@ -254,7 +254,15 @@ using NetworkAdapter network = new(adapter);
 ObdConnection connection = new TcpConnection("127.0.0.1");                      // in the app
 ```
 
-`Commands` tells what was sent to the adapter, and `Disconnect` shows how your app handles a lost connection.
+You can also see how your app handles problems:
+
+```csharp
+adapter.IsIgnitionOn = false;                                                   // every request fails with ObdError.UnableToConnect
+adapter.Restart();                                                              // as if the engine was started, the client continues by itself
+adapter.Disconnect();                                                           // the connection is lost, the app has to connect again
+```
+
+`Commands` tells what was sent to the adapter.
 
 ## Errors
 If the adapter can't be reached, connecting fails with the exception of the system, for example an `IOException` or a `SocketException`. Everything else is an `ObdException` with the reason:
