@@ -167,6 +167,8 @@ client.ClearTroubleCodes();
 
 Ask the user first, and never do this while driving.
 
+`ObdCommand.OnlyReads` tells if a command works without `AllowUnrestrictedCommands`. It needs no connection, so an app can check own commands while loading them from a file.
+
 ## Own PIDs and commands
 A PID is a number, a name, the length of the answer and a function that reads the value. It works right away and doesn't have to be registered:
 

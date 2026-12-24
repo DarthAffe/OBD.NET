@@ -297,6 +297,9 @@ public class ObdClientTests
         for (int service = 0; service <= byte.MaxValue; service++)
         {
             ObdCommand<int> command = new((byte)service, [0x01], "Test", null, _ => 0);
+
+            // An app can check this without a connection.
+            Assert.AreEqual(AllowedServices.Contains((byte)service), command.OnlyReads);
             if (AllowedServices.Contains((byte)service))
             {
                 Assert.IsFalse(client.TryQuery(command, out _));

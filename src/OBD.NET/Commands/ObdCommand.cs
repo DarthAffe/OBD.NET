@@ -43,6 +43,11 @@ public abstract class ObdCommand : IObdDecoder<object?>
     public EcuAddress? Target { get; }
 
     /// <summary>
+    /// Gets a value indicating whether the service is known to only read data. All others have to be allowed with <see cref="ObdClientOptions.AllowUnrestrictedCommands"/>.
+    /// </summary>
+    public bool OnlyReads => Service is 0x01 or 0x02 or 0x03 or 0x05 or 0x06 or 0x07 or 0x09 or 0x0A or TroubleCodeInformationService or 0x22;
+
+    /// <summary>
     /// Gets the text that is sent to the adapter.
     /// </summary>
     internal byte[] Request { get; }
@@ -52,11 +57,6 @@ public abstract class ObdCommand : IObdDecoder<object?>
     /// Services that do more than reading have too many different rules, so nothing is expected from them.
     /// </summary>
     internal ReadOnlySpan<byte> RepeatedParameters => !OnlyReads ? default : (Service == TroubleCodeInformationService) && (_parameters.Length > 1) ? _parameters.AsSpan(0, 1) : _parameters;
-
-    /// <summary>
-    /// Gets a value indicating whether the service is known to only read data. All others have to be allowed with <see cref="ObdClientOptions.AllowUnrestrictedCommands"/>.
-    /// </summary>
-    internal bool OnlyReads => Service is 0x01 or 0x02 or 0x03 or 0x05 or 0x06 or 0x07 or 0x09 or 0x0A or TroubleCodeInformationService or 0x22;
 
     #endregion
 
