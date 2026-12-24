@@ -15,7 +15,7 @@ namespace OBD.NET.Simulation;
 /// An ELM327 and a car without hardware, for tests and to try an app at the desk.
 /// </summary>
 /// <remarks>
-/// The <see cref="Ecus"/> answer requests for PIDs. Everything else, such as trouble codes, has to be set with <see cref="Respond"/> or <see cref="RespondTo(EcuAddress, string, string[])"/>.
+/// The <see cref="Ecus"/> answer requests for PIDs and for data of the manufacturer. Everything else, such as trouble codes, has to be set with <see cref="Respond"/> or <see cref="RespondTo(EcuAddress, string, string[])"/>.
 /// Only one client can be connected at a time, as with a real adapter.
 /// </remarks>
 /// <example>
@@ -33,6 +33,7 @@ public sealed class SimulatedAdapter : ObdConnection
     #region Constants
 
     internal const string Version = "ELM327 v2.2";
+    private const string NoData = "NO DATA";
 
     #endregion
 
@@ -72,6 +73,52 @@ public sealed class SimulatedAdapter : ObdConnection
     /// Gets the ECUs of the car. They have to be added before connecting.
     /// </summary>
     public IList<SimulatedEcu> Ecus { get; } = [];
+
+    /// <summary>
+    /// Gets or sets how long the adapter takes for every command, including its own settings. A slow connection such as Bluetooth belongs to it, too. By default there is no delay.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The time for a request is the sum of three delays: this one, the <see cref="SimulatedEcu.AnswerDelay"/> of the slowest ECU, and <see cref="WaitingTime"/>.
+    /// With realistic values you can see how fast your way of reading is. All of them can be changed at any time.
+    /// </para>
+    /// <para>
+    /// The delays are at least as long as specified, but the timer of the system is not exact. On Windows they can be about 15 ms longer.
+    /// </para>
+    /// </remarks>
+    /// <example>
+    /// <code>
+    /// adapter.CommandDelay = TimeSpan.FromMilliseconds(20);
+    /// adapter.WaitingTime = TimeSpan.FromMilliseconds(100);
+    /// </code>
+    /// </example>
+    /// <exception cref="ArgumentOutOfRangeException">The value is negative.</exception>
+    public TimeSpan CommandDelay
+    {
+        get;
+        set
+        {
+            ArgumentOutOfRangeException.ThrowIfLessThan(value, TimeSpan.Zero);
+            field = value;
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets how long the adapter waits for more answers after the last one, or for the first one if nobody answers. By default it doesn't wait.
+    /// </summary>
+    /// <remarks>
+    /// The adapter doesn't wait if the client has told it how many lines to expect, and all of them have arrived.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">The value is negative.</exception>
+    public TimeSpan WaitingTime
+    {
+        get;
+        set
+        {
+            ArgumentOutOfRangeException.ThrowIfLessThan(value, TimeSpan.Zero);
+            field = value;
+        }
+    }
 
     /// <summary>
     /// Gets or sets a value indicating whether the adapter understands the number of expected lines at the end of a request.
@@ -129,7 +176,7 @@ public sealed class SimulatedAdapter : ObdConnection
     internal TimeSpan FlushDelay { get; set; }
 
     /// <summary>
-    /// Gets or sets a function that returns how long the adapter takes to answer the next command. Without it, answers are sent right away.
+    /// Gets or sets a function that returns how long the adapter takes to answer the next command, in addition to the other delays.
     /// </summary>
     internal Func<TimeSpan>? AnswerDelay { get; set; }
 
@@ -234,9 +281,7 @@ public sealed class SimulatedAdapter : ObdConnection
     public void RespondTo(EcuAddress ecu, string command, params string[] lines)
     {
         ArgumentNullException.ThrowIfNull(ecu);
-
-        // The adapter only gets the last three bytes of an extended ID.
-        RespondTo(ecu.RequestId <= 0x7FF ? $"{ecu.RequestId:X3}" : $"{ecu.RequestId & 0xFFFFFF:X6}", command, lines);
+        RespondTo(SimulatedEcu.GetHeader(ecu), command, lines);
     }
 
     /// <summary>
@@ -415,13 +460,17 @@ public sealed class SimulatedAdapter : ObdConnection
             return;
         }
 
+        string[] lines = GetAnswer(command, limit, out TimeSpan ecuDelay);
         StringBuilder output = new();
-        foreach (string line in GetAnswer(command).Take(limit))
+        foreach (string line in lines)
             output.Append(line).Append(LineEnd);
 
         output.Append(LineEnd).Append('>');
 
-        TimeSpan delay = AnswerDelay?.Invoke() ?? TimeSpan.Zero;
+        TimeSpan delay = CommandDelay + ecuDelay + (AnswerDelay?.Invoke() ?? TimeSpan.Zero);
+        if (IsRequest(command) && ((lines.Length < limit) || (lines is [NoData])))
+            delay += WaitingTime;
+
         if (delay == TimeSpan.Zero)
             Send(output.ToString());
         else
@@ -465,8 +514,9 @@ public sealed class SimulatedAdapter : ObdConnection
                 Send(text);
     }
 
-    private string[] GetAnswer(string command)
+    private string[] GetAnswer(string command, int limit, out TimeSpan ecuDelay)
     {
+        ecuDelay = TimeSpan.Zero;
         string[]? answer = command.StartsWith("AT", StringComparison.Ordinal) ? ExecuteSetting(command[2..]) : null;
 
         // Without an own header the request reaches everyone.
@@ -480,45 +530,56 @@ public sealed class SimulatedAdapter : ObdConnection
 
         // The settings for listening make requests impossible.
         if (isRequest && (!_isAutoFormatting || _isFilterOutdated || (_canMask != null)))
-            return ["NO DATA"];
+            return [NoData];
 
         if (lines != null)
-            return _areHeadersMissing ? [.. lines.Select(x => x.StartsWith("7E", StringComparison.Ordinal) ? x[7..] : x)] : lines;
+            return [.. lines.Select(x => _areHeadersMissing && x.StartsWith("7E", StringComparison.Ordinal) ? x[7..] : x).Take(limit)];
 
         if (answer != null)
             return answer;
 
-        if ((command.Length == 0) || (command.Length % 2 == 1) || !command.All(char.IsAsciiHexDigit))
+        if (!IsRequest(command))
             return ["?"];
 
-        string[] answers = command.StartsWith("01", StringComparison.Ordinal) ? [.. Ecus.Where(x => x.IsAddressedBy(_header)).SelectMany(x => x.Answer(Convert.FromHexString(command)[1..]))] : [];
-        return answers.Length > 0 ? answers : ["NO DATA"];
-    }
-
-    // Drops what a real adapter would not notice: messages with other IDs, and the rest of long answers if the ECU was not told to continue.
-    private string[] Receive(string[] lines)
-    {
-        List<string> result = [];
-        foreach (string line in lines)
+        // The fastest ECU is the first one. Those that are not needed for the expected number of lines don't delay the answer.
+        byte[] request = Convert.FromHexString(command);
+        List<string> received = [];
+        foreach ((SimulatedEcu ecu, TimeSpan delay) in Ecus.Where(x => x.IsAddressedBy(_header)).Select(x => (x, x.AnswerDelay)).OrderBy(x => x.AnswerDelay))
         {
-            string text = Normalize(line);
-            bool isStandardFrame = (text.Length > 3) && (text.Length % 2 == 1) && text.All(char.IsAsciiHexDigit);
-            if (isStandardFrame)
-            {
-                string id = text[..3];
-                bool isObd = id.StartsWith("7E", StringComparison.Ordinal);
-                if (_filter == null ? !isObd : _filter != id)
-                    continue;
+            string[] answers = [.. ecu.Answer(request, _header == null).Where(IsReceived)];
+            if ((answers.Length == 0) || (received.Count >= limit))
+                continue;
 
-                bool canContinue = _hasFlowControl ? (_flowControlHeader == _header) && (_flowControlData == "300000") : isObd;
-                if ((text[3] == '2') && !canContinue)
-                    continue;
-            }
-
-            result.Add(line);
+            received.AddRange(answers);
+            ecuDelay = delay;
         }
 
-        return result.Count > 0 ? [.. result] : ["NO DATA"];
+        return received.Count > 0 ? [.. received.Take(limit)] : [NoData];
+    }
+
+    private static bool IsRequest(string command) => (command.Length > 0) && (command.Length % 2 == 0) && command.All(char.IsAsciiHexDigit);
+
+    private string[] Receive(string[] lines)
+    {
+        string[] received = [.. lines.Where(IsReceived)];
+        return received.Length > 0 ? received : [NoData];
+    }
+
+    // A real adapter doesn't notice messages with other IDs, and there is no rest of a long answer if the ECU was not told to continue.
+    private bool IsReceived(string line)
+    {
+        string text = Normalize(line);
+        bool isStandardFrame = (text.Length > 3) && (text.Length % 2 == 1) && text.All(char.IsAsciiHexDigit);
+        if (!isStandardFrame)
+            return true;
+
+        string id = text[..3];
+        bool isObd = id.StartsWith("7E", StringComparison.Ordinal);
+        if (_filter == null ? !isObd : _filter != id)
+            return false;
+
+        bool canContinue = _hasFlowControl ? (_flowControlHeader == _header) && (_flowControlData == "300000") : isObd;
+        return (text[3] != '2') || canContinue;
     }
 
     private string[]? ExecuteSetting(string setting)

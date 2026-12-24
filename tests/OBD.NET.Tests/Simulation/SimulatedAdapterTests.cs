@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -97,7 +98,184 @@ public class SimulatedAdapterTests
     [DataRow(0x7F0U)]
     [DataRow(0x18DA10F1U)]
     [DataRow(0x18DAF200U)]
+    [DataRow(0x18DAF1F1U)]
     public void Needs_an_id_that_is_defined_for_answers(uint id) => Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => new SimulatedEcu(id));
+
+    [TestMethod]
+    [DataRow(ObdProtocol.Can11Bit500K, 0x7E1U, 0x7E9U)]
+    [DataRow(ObdProtocol.Can11Bit500K, 0x710U, 0x77AU)]
+    [DataRow(ObdProtocol.Can29Bit500K, 0x18DA18F1U, 0x18DAF118U)]
+    [Timeout(Timeout, CooperativeCancellation = false)]
+    public void Has_data_of_the_manufacturer(ObdProtocol protocol, uint requestId, uint responseId)
+    {
+        EcuAddress address = new(requestId, responseId);
+        SimulatedAdapter adapter = new() { Protocol = protocol };
+        SimulatedEcu ecu = new(address) { ManufacturerValues = { [0x1940] = [0x5A], [0xF189] = [.. "ABCDEFGH"u8] } };
+        adapter.Ecus.Add(new SimulatedEcu(protocol == ObdProtocol.Can29Bit500K ? 0x18DAF110U : 0x7E8U) { Values = { [0x0D] = [50] } });
+        adapter.Ecus.Add(ecu);
+        using ObdClient client = ObdClient.Connect(adapter);
+
+        ObdCommand<byte> command = new(0x22, [0x19, 0x40], "Own", 1, d => d[0], address);
+        Assert.AreEqual(responseId, ecu.Id);
+        Assert.AreEqual(new Reading<byte>(0x5A, responseId), client.Query(command));
+
+        ecu.ManufacturerValues[0x1940] = [0x5B];
+        Assert.AreEqual(0x5B, client.Query(command).Value);
+        Assert.AreEqual("ABCDEFGH", client.Query(new ObdCommand<string>(0x22, [0xF1, 0x89], "Text", null, d => Encoding.ASCII.GetString(d.Bytes), address)).Value);
+        Assert.AreEqual(ObdError.Rejected, Assert.ThrowsExactly<ObdException>(() => client.Query(new ObdCommand<byte>(0x22, [0x19, 0x41], "Unknown", 1, d => d[0], address))).Error);
+
+        ecu.IsSilent = true;
+        Assert.AreEqual(ObdError.NoData, Assert.ThrowsExactly<ObdException>(() => client.Query(command)).Error);
+    }
+
+    [TestMethod]
+    [DataRow("7DF", "221940", "7E9046219405A555555")]
+    [DataRow("7DF", "221941", "NO DATA")]
+    [DataRow("7E1", "221940", "7E9046219405A555555")]
+    [DataRow("7E1", "221941", "7E9037F223155555555")]
+    [DataRow("7E1", "2219401941", "7E9037F221355555555")]
+    [DataRow("7E1", "22", "7E9037F221355555555")]
+    [DataRow("7E1", "211940", "NO DATA")]
+    [DataRow("7E2", "221940", "NO DATA")]
+    [Timeout(Timeout, CooperativeCancellation = false)]
+    public void Only_rejects_unknown_data_if_a_single_ecu_is_asked(string header, string request, string expected)
+    {
+        SimulatedAdapter adapter = new();
+        adapter.Ecus.Add(new SimulatedEcu(0x7E9) { ManufacturerValues = { [0x1940] = [0x5A] } });
+        using Stream stream = adapter.Open();
+
+        Request(stream, "ATE0\r");
+        Request(stream, $"ATSH{header}\r");
+        Assert.AreEqual($"{expected}\r\r>", Request(stream, $"{request}\r"));
+    }
+
+    [TestMethod]
+    [Timeout(Timeout, CooperativeCancellation = false)]
+    public void Own_addresses_need_their_own_settings()
+    {
+        SimulatedAdapter adapter = new();
+        adapter.Ecus.Add(new SimulatedEcu(new EcuAddress(0x710, 0x77A)) { Values = { [0x0D] = [50] } });
+        using Stream stream = adapter.Open();
+
+        Request(stream, "ATE0\r");
+        Request(stream, "ATSH710\r");
+        Assert.AreEqual("NO DATA\r\r>", Request(stream, "010D\r"));
+
+        Request(stream, "ATCRA77A\r");
+        Assert.AreEqual("77A03410D3255555555\r\r>", Request(stream, "010D\r"));
+
+        Request(stream, "ATSH7DF\r");
+        Assert.AreEqual("NO DATA\r\r>", Request(stream, "010D\r"));
+    }
+
+    [TestMethod]
+    public void Needs_an_address_for_can()
+    {
+        Assert.ThrowsExactly<ArgumentException>(() => new SimulatedEcu(new EcuAddress(0x6C10F1)));
+        Assert.ThrowsExactly<ArgumentNullException>(() => new SimulatedEcu(null!));
+    }
+
+    [TestMethod]
+    [Timeout(Timeout, CooperativeCancellation = false)]
+    public async Task Values_can_change_while_connected()
+    {
+        SimulatedAdapter adapter = new();
+        SimulatedEcu ecu = new(0x7E8) { Values = { [0x0D] = [0] }, ManufacturerValues = { [0x1940] = [0] } };
+        adapter.Ecus.Add(ecu);
+        using ObdClient client = ObdClient.Connect(adapter);
+
+        for (byte i = 1; i <= 3; i++)
+        {
+            ecu.Values[0x0D] = [i];
+            Assert.AreEqual(i, client.Query(Pids.VehicleSpeed).Value.KilometersPerHour);
+        }
+
+        // The list of the supported PIDs has to look at all of them.
+        using CancellationTokenSource cancellation = new();
+        Task changes = Task.Run(() =>
+        {
+            for (int i = 0; !cancellation.IsCancellationRequested; i++)
+            {
+                byte pid = (byte)(0x21 + (i % 0x1F));
+                if (!ecu.Values.Remove(pid))
+                    ecu.Values[pid] = [1];
+
+                ecu.ManufacturerValues[(ushort)i] = [1];
+                ecu.ManufacturerValues.Remove((ushort)(i - 100));
+            }
+        }, CancellationToken.None);
+
+        ObdCommand<byte> list = new(0x01, [0x00], "List", 4, d => d[1]);
+        for (int i = 0; i < 2000; i++)
+            Assert.AreEqual(0x08, client.Query(list).Value); // 0D
+
+        await cancellation.CancelAsync();
+        await changes;
+    }
+
+    // Everything that isn't delayed is already there after sending the command.
+    [TestMethod]
+    [DataRow("command", "ATRV", true)]
+    [DataRow("command", "010D2", true)]
+    [DataRow("waiting", "ATRV", false)]
+    [DataRow("waiting", "ATXY", false)]
+    [DataRow("waiting", "010D", true)]
+    [DataRow("waiting", "010D3", true)]
+    [DataRow("waiting", "010D2", false)]
+    [DataRow("waiting", "010D1", false)]
+    [DataRow("waiting", "010C1", true)]
+    [DataRow("waiting", "03", true)]
+    [DataRow("waiting", "031", false)]
+    [DataRow("ecu", "ATRV", false)]
+    [DataRow("ecu", "010D", true)]
+    [DataRow("ecu", "010D2", true)]
+    [DataRow("ecu", "010D1", false)]
+    [DataRow("ecu", "010C", false)]
+    [DataRow("ecu", "01051", false)]
+    [DataRow("ecu", "03", false)]
+    [Timeout(Timeout, CooperativeCancellation = false)]
+    public void Delays_only_what_needs_time(string kind, string command, bool isDelayed)
+    {
+        TimeSpan delay = TimeSpan.FromMilliseconds(300);
+        SimulatedAdapter adapter = new();
+        adapter.Ecus.Add(new SimulatedEcu(0x7E8) { Values = { [0x0D] = [50] }, AnswerDelay = kind == "ecu" ? delay : TimeSpan.Zero });
+        adapter.Ecus.Add(new SimulatedEcu(0x7E9) { Values = { [0x0D] = [51], [0x05] = [90] } });
+        adapter.Respond("03", "7E8 02 43 00");
+        using Stream stream = adapter.Open();
+        Request(stream, "ATE0\r");
+
+        adapter.CommandDelay = kind == "command" ? delay : TimeSpan.Zero;
+        adapter.WaitingTime = kind == "waiting" ? delay : TimeSpan.Zero;
+        long start = Stopwatch.GetTimestamp();
+        string answer = Request(stream, $"{command}\r");
+
+        Assert.AreEqual(isDelayed, Stopwatch.GetElapsedTime(start) > delay * 0.9);
+        if (command.StartsWith("010D", StringComparison.Ordinal))
+            Assert.StartsWith(kind == "ecu" ? "7E9" : "7E8", answer);
+    }
+
+    [TestMethod]
+    [Timeout(Timeout, CooperativeCancellation = false)]
+    public void Adds_all_delays()
+    {
+        TimeSpan delay = TimeSpan.FromMilliseconds(100);
+        SimulatedAdapter adapter = new() { CommandDelay = delay, WaitingTime = delay };
+        adapter.Ecus.Add(new SimulatedEcu(0x7E8) { Values = { [0x0D] = [50] }, AnswerDelay = delay });
+        using Stream stream = adapter.Open();
+
+        long start = Stopwatch.GetTimestamp();
+        Request(stream, "010D\r");
+        Assert.IsGreaterThan(delay * 2.9, Stopwatch.GetElapsedTime(start));
+    }
+
+    [TestMethod]
+    public void Delays_are_never_negative()
+    {
+        TimeSpan delay = TimeSpan.FromMilliseconds(-1);
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => new SimulatedAdapter { CommandDelay = delay });
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => new SimulatedAdapter { WaitingTime = delay });
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => new SimulatedEcu(0x7E8) { AnswerDelay = delay });
+    }
 
     [TestMethod]
     [Timeout(Timeout, CooperativeCancellation = false)]

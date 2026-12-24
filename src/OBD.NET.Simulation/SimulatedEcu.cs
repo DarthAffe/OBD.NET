@@ -1,37 +1,81 @@
 using System;
+using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using OBD.NET.Commands;
 
 namespace OBD.NET.Simulation;
 
 /// <summary>
-/// An ECU of a car with CAN. It answers requests for one or several PIDs, and also tells which ones it supports.
+/// An ECU of a car with CAN. It answers requests for one or several PIDs, and also tells which ones it supports. It can have data of the manufacturer, too.
 /// </summary>
 /// <remarks>
-/// See <see cref="SimulatedAdapter"/> for an example.
+/// See <see cref="SimulatedAdapter"/> for an example. The values and settings can be changed at any time, also while a client is connected.
 /// </remarks>
 public sealed class SimulatedEcu
 {
     #region Constants
 
+    private const uint AdapterId = 0x18DAF1F1;
     private const byte Padding = 0x55;
+    private const byte PositiveResponse = 0x40;
+    private const byte NegativeResponse = 0x7F;
+    private const byte LiveDataService = 0x01;
+    private const byte ManufacturerService = 0x22;
+    private const byte IncorrectLength = 0x13;
+    private const byte RequestOutOfRange = 0x31;
 
     #endregion
 
     #region Properties & Fields
 
+    private readonly EcuAddress _address;
+
     /// <summary>
     /// Gets the ID the ECU answers with. This is the same as <see cref="Reading{T}.Ecu"/>.
     /// </summary>
-    public uint Id { get; }
+    public uint Id => _address.ResponseId;
 
     /// <summary>
-    /// Gets the data bytes of all PIDs the ECU supports. They have to be set before connecting.
+    /// Gets the data bytes of all PIDs the ECU supports.
     /// </summary>
     /// <remarks>
-    /// The PIDs that tell which other PIDs are supported are created automatically.
+    /// To change a value, set a new array instead of changing the bytes of the old one.
+    /// The PIDs that tell which other PIDs are supported are created automatically. Clients usually only read them once, so add all PIDs before connecting.
     /// </remarks>
-    public IDictionary<byte, byte[]> Values { get; } = new Dictionary<byte, byte[]>();
+    public IDictionary<byte, byte[]> Values { get; } = new ConcurrentDictionary<byte, byte[]>();
+
+    /// <summary>
+    /// Gets the data bytes the ECU returns for the numbers of the manufacturer (service 22).
+    /// </summary>
+    /// <remarks>
+    /// To change a value, set a new array instead of changing the bytes of the old one.
+    /// Requests for other numbers are rejected if they are only sent to this ECU, otherwise there is no answer. Only one number can be requested at a time.
+    /// </remarks>
+    /// <example>
+    /// <code>
+    /// ecu.ManufacturerValues[0x1940] = [0x5A]; // 22 19 40 -> 62 19 40 5A
+    /// </code>
+    /// </example>
+    public IDictionary<ushort, byte[]> ManufacturerValues { get; } = new ConcurrentDictionary<ushort, byte[]>();
+
+    /// <summary>
+    /// Gets or sets how long the ECU takes to answer. By default it answers right away.
+    /// </summary>
+    /// <remarks>
+    /// This isn't used for the lines set with <see cref="SimulatedAdapter.Respond"/>. See <see cref="SimulatedAdapter.CommandDelay"/> for the other delays.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">The value is negative.</exception>
+    public TimeSpan AnswerDelay
+    {
+        get;
+        set
+        {
+            ArgumentOutOfRangeException.ThrowIfLessThan(value, TimeSpan.Zero);
+            field = value;
+        }
+    }
 
     /// <summary>
     /// Gets or sets a function that replaces the answer to a combined request. It gets the requested PIDs and returns the whole message, or <c>null</c> to not answer.
@@ -39,7 +83,7 @@ public sealed class SimulatedEcu
     internal Func<byte[], byte[]?>? AnswerCombined { get; set; }
 
     /// <summary>
-    /// Gets or sets a value indicating whether the ECU doesn't answer at the moment. This can be changed at any time.
+    /// Gets or sets a value indicating whether the ECU doesn't answer at the moment.
     /// </summary>
     public bool IsSilent { get; set; }
 
@@ -56,13 +100,27 @@ public sealed class SimulatedEcu
     /// Creates an ECU without any values.
     /// </summary>
     /// <param name="id">The ID it answers with: <c>0x7E8</c> to <c>0x7EF</c>, or <c>0x18DAF100</c> to <c>0x18DAF1FF</c> for a car with 29 bit IDs. The engine usually is <c>0x7E8</c>.</param>
-    /// <exception cref="ArgumentOutOfRangeException">The OBD standard doesn't define this ID for an answer.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The OBD standard doesn't define this ID for an answer, or it belongs to the adapter (<c>0x18DAF1F1</c>).</exception>
     public SimulatedEcu(uint id)
     {
-        if (id is not ((>= 0x7E8 and <= 0x7EF) or (>= 0x18DAF100 and <= 0x18DAF1FF)))
+        if (id is not ((>= 0x7E8 and <= 0x7EF) or (>= 0x18DAF100 and <= 0x18DAF1FF)) or AdapterId)
             throw new ArgumentOutOfRangeException(nameof(id), $"The ID {id:X} is not defined for an answer.");
 
-        this.Id = id;
+        this._address = new EcuAddress(id <= 0x7FF ? id - 8 : 0x18DA00F1 | ((id & 0xFF) << 8));
+    }
+
+    /// <summary>
+    /// Creates an ECU without any values. This is needed if the manufacturer has chosen the IDs, for example <c>0x710</c> and <c>0x77A</c>. Such an ECU doesn't answer requests to all ECUs.
+    /// </summary>
+    /// <param name="address">The address the client has to use.</param>
+    /// <exception cref="ArgumentException">The address is not meant for CAN.</exception>
+    public SimulatedEcu(EcuAddress address)
+    {
+        ArgumentNullException.ThrowIfNull(address);
+        if (address.RequestId is > 0x7FF and <= 0xFFFFFF)
+            throw new ArgumentException($"The address {address} is not meant for CAN.", nameof(address));
+
+        this._address = address;
     }
 
     #endregion
@@ -73,17 +131,31 @@ public sealed class SimulatedEcu
     /// Checks if a request is for this ECU.
     /// </summary>
     /// <param name="header">The header as it is given to the adapter, or <c>null</c> if the request is for all ECUs.</param>
-    internal bool IsAddressedBy(string? header) => (header == null) || (!OnlyAnswersAll && (header == (Id <= 0x7FF ? $"{Id - 8:X3}" : $"DA{Id & 0xFF:X2}F1")));
+    internal bool IsAddressedBy(string? header) => header == null ? Id is (>= 0x7E8 and <= 0x7EF) or > 0x7FF : !OnlyAnswersAll && (header == GetHeader(_address));
+
+    /// <summary>
+    /// Returns the header the adapter has to use for requests to an ECU.
+    /// </summary>
+    internal static string GetHeader(EcuAddress address) => address.RequestId <= 0x7FF ? $"{address.RequestId:X3}" : $"{address.RequestId & 0xFFFFFF:X6}"; // the adapter only gets the last three bytes of an extended ID
 
     /// <summary>
     /// Returns the lines the adapter shows for the answer to a request.
     /// </summary>
-    internal string[] Answer(byte[] ids)
+    /// <param name="request">The service and its parameters.</param>
+    /// <param name="isForAll">Whether the request is for all ECUs. They only answer it if they have something to say.</param>
+    internal string[] Answer(byte[] request, bool isForAll)
     {
         if (IsSilent)
             return [];
 
-        byte[]? message = (ids.Length > 1) && (AnswerCombined != null) ? AnswerCombined(ids) : CreateAnswer(ids);
+        byte[]? message = request[0] switch
+        {
+            LiveDataService when (request.Length > 2) && (AnswerCombined != null) => AnswerCombined(request[1..]),
+            LiveDataService => CreateAnswer(request[1..]),
+            ManufacturerService => CreateManufacturerAnswer(request[1..], isForAll),
+            _ => null
+        };
+
         return message == null ? [] : [.. CreateFrames(message).Select(x => $"{Id:X3}{Convert.ToHexString(x)}")];
     }
 
@@ -93,7 +165,18 @@ public sealed class SimulatedEcu
     internal byte[]? CreateAnswer(byte[] ids)
     {
         byte[] data = [.. ids.Select(x => (Id: x, Data: GetData(x))).Where(x => x.Data != null).SelectMany(x => (byte[])[x.Id, .. x.Data!])];
-        return data.Length == 0 ? null : [0x41, .. data];
+        return data.Length == 0 ? null : [LiveDataService + PositiveResponse, .. data];
+    }
+
+    private byte[]? CreateManufacturerAnswer(byte[] number, bool isForAll)
+    {
+        if (number.Length != sizeof(ushort))
+            return [NegativeResponse, ManufacturerService, IncorrectLength];
+
+        if (ManufacturerValues.TryGetValue(BinaryPrimitives.ReadUInt16BigEndian(number), out byte[]? data))
+            return [ManufacturerService + PositiveResponse, .. number, .. data];
+
+        return isForAll ? null : [NegativeResponse, ManufacturerService, RequestOutOfRange];
     }
 
     private byte[]? GetData(byte pid)

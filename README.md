@@ -231,11 +231,20 @@ The package `OBD.NET.Simulation` contains an adapter and a car without hardware.
 ```csharp
 SimulatedAdapter adapter = new();
 adapter.Ecus.Add(new SimulatedEcu(0x7E8) { Values = { [0x0C] = [0x1A, 0xF8], [0x0D] = [50] } });
-adapter.Respond("03", "7E8 04 43 01 03 01");                                    // everything except PIDs: the lines of the adapter
+adapter.Respond("03", "7E8 04 43 01 03 01");                                    // everything else: the lines of the adapter
 
 using ObdClient client = ObdClient.Connect(adapter);
 Console.WriteLine(client.Query(Pids.VehicleSpeed).Value);                       // 50 km/h
 ```
+
+The values can change while the client is connected. An ECU can also have data of the manufacturer (service 22):
+
+```csharp
+adapter.Ecus[0].Values[0x0D] = [60];
+adapter.Ecus[0].ManufacturerValues[0x1940] = [0x5A];
+```
+
+Without further settings everything is answered right away. To see how fast your app would be in a car, set `CommandDelay` and `WaitingTime` of the adapter, and `AnswerDelay` of the ECUs.
 
 `Commands` tells what was sent to the adapter, and `Disconnect` shows how your app handles a lost connection.
 
