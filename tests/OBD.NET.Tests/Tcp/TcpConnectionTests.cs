@@ -65,7 +65,7 @@ public class TcpConnectionTests
     public async Task Works_with_the_client(bool isAsync)
     {
         SimulatedAdapter adapter = CreateAdapter();
-        using NetworkAdapter network = new(adapter);
+        using NetworkAdapter network = new(adapter, 0);
         TcpConnection connection = new(Host, network.Port);
 
         // Twice, because the adapter has to be free again.
@@ -105,7 +105,7 @@ public class TcpConnectionTests
     [DataRow(true)]
     public async Task Gives_up_after_a_while(bool isAsync)
     {
-        using NetworkAdapter network = new(CreateAdapter());
+        using NetworkAdapter network = new(CreateAdapter(), 0);
         TcpConnection connection = new(Host, network.Port) { ConnectTimeout = TimeSpan.Zero };
 
         SocketException exception = await Assert.ThrowsExactlyAsync<SocketException>(() => Open(connection, isAsync));
@@ -116,7 +116,7 @@ public class TcpConnectionTests
     [Timeout(Timeout, CooperativeCancellation = false)]
     public async Task Can_be_cancelled()
     {
-        using NetworkAdapter network = new(CreateAdapter());
+        using NetworkAdapter network = new(CreateAdapter(), 0);
         ObdConnection connection = new TcpConnection(Host, network.Port);
         using CancellationTokenSource cancellation = new();
         await cancellation.CancelAsync();
@@ -129,10 +129,11 @@ public class TcpConnectionTests
     [Timeout(Timeout, CooperativeCancellation = false)]
     public async Task Notices_when_the_adapter_is_turned_off()
     {
-        using NetworkAdapter network = new(CreateAdapter());
+        SimulatedAdapter adapter = CreateAdapter();
+        using NetworkAdapter network = new(adapter, 0);
         await using ObdClient client = await ObdClient.ConnectAsync(new TcpConnection(Host, network.Port));
 
-        network.Disconnect();
+        adapter.Disconnect();
 
         ObdException exception = await Assert.ThrowsExactlyAsync<ObdException>(() => client.QueryAsync(Pids.VehicleSpeed));
         Assert.AreEqual(ObdError.ConnectionLost, exception.Error);
@@ -144,7 +145,7 @@ public class TcpConnectionTests
     [DataRow(true)]
     public async Task Sends_small_commands_right_away(bool isAsync)
     {
-        using NetworkAdapter network = new(CreateAdapter());
+        using NetworkAdapter network = new(CreateAdapter(), 0);
         await using Stream stream = await Open(new TcpConnection(Host, network.Port), isAsync);
 
         Assert.IsTrue(((NetworkStream)stream).Socket.NoDelay);
@@ -157,7 +158,7 @@ public class TcpConnectionTests
     [DataRow(true)]
     public async Task Does_not_wait_for_minutes_after_the_connection_was_lost(bool isAsync)
     {
-        using NetworkAdapter network = new(CreateAdapter());
+        using NetworkAdapter network = new(CreateAdapter(), 0);
         await using Stream stream = await Open(new TcpConnection(Host, network.Port), isAsync);
 
         byte[] value = new byte[sizeof(int)];
@@ -169,7 +170,7 @@ public class TcpConnectionTests
     [Timeout(Timeout, CooperativeCancellation = false)]
     public async Task Closing_ends_a_waiting_read()
     {
-        using NetworkAdapter network = new(CreateAdapter());
+        using NetworkAdapter network = new(CreateAdapter(), 0);
         Stream stream = await Open(new TcpConnection(Host, network.Port), true);
         Task<int> read = RunOnOwnThread(() => stream.Read(new byte[1]));
         await Task.Delay(100);

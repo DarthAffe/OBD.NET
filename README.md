@@ -20,7 +20,7 @@ All packages need .NET 10 or newer. Install the ones for your kind of adapter, t
 | `OBD.NET.Tcp` | `TcpConnection`: WiFi adapters | All |
 | `OBD.NET.Bluetooth` | `BluetoothConnection`: paired adapters with classic Bluetooth | Windows, Linux, Android |
 | | `BleConnection`: adapters with Bluetooth Low Energy (experimental) | Windows, Android, iOS, macOS |
-| `OBD.NET.Simulation` | `SimulatedAdapter`: no hardware, to [try your app without a car](#testing-without-a-car) | All |
+| `OBD.NET.Simulation` | `SimulatedAdapter` and `NetworkAdapter`: no hardware, to [try your app without a car](#testing-without-a-car) | All |
 
 ## Quick start
 Plug in the adapter and turn on the ignition. This reads the speed through a serial port:
@@ -245,6 +245,14 @@ adapter.Ecus[0].ManufacturerValues[0x1940] = [0x5A];
 ```
 
 Without further settings everything is answered right away. To see how fast your app would be in a car, set `CommandDelay` and `WaitingTime` of the adapter, and `AnswerDelay` of the ECUs.
+
+To try a whole app without changing it, make the adapter reachable through the network. Only programs on the same computer can connect:
+
+```csharp
+using NetworkAdapter network = new(adapter);
+
+ObdConnection connection = new TcpConnection("127.0.0.1");                      // in the app
+```
 
 `Commands` tells what was sent to the adapter, and `Disconnect` shows how your app handles a lost connection.
 

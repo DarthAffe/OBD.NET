@@ -136,7 +136,7 @@ public class BluetoothConnectionTests
     public async Task Works_with_the_client()
     {
         SimulatedAdapter adapter = CreateAdapter();
-        using NetworkAdapter network = new(adapter);
+        using NetworkAdapter network = new(adapter, 0);
 
         await using ObdClient client = await ObdClient.ConnectAsync(new SocketConnection(network.Port));
 
@@ -147,7 +147,7 @@ public class BluetoothConnectionTests
     [Timeout(Timeout, CooperativeCancellation = false)]
     public void Closing_the_stream_ends_the_connection()
     {
-        using NetworkAdapter network = new(CreateAdapter());
+        using NetworkAdapter network = new(CreateAdapter(), 0);
         Socket socket = CreateSocket();
 
         BluetoothSocket.Connect(socket, new IPEndPoint(IPAddress.Loopback, network.Port), TimeSpan.FromSeconds(10)).Dispose();
@@ -172,7 +172,7 @@ public class BluetoothConnectionTests
     [Timeout(Timeout, CooperativeCancellation = false)]
     public void Gives_up_after_a_while()
     {
-        using NetworkAdapter network = new(CreateAdapter());
+        using NetworkAdapter network = new(CreateAdapter(), 0);
         Socket socket = CreateSocket();
 
         SocketException exception = Assert.ThrowsExactly<SocketException>(() => BluetoothSocket.Connect(socket, new IPEndPoint(IPAddress.Loopback, network.Port), TimeSpan.Zero));

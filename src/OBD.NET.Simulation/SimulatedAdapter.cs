@@ -16,7 +16,7 @@ namespace OBD.NET.Simulation;
 /// </summary>
 /// <remarks>
 /// The <see cref="Ecus"/> answer requests for PIDs and for data of the manufacturer. Everything else, such as trouble codes, has to be set with <see cref="Respond"/> or <see cref="RespondTo(EcuAddress, string, string[])"/>.
-/// Only one client can be connected at a time, as with a real adapter.
+/// Only one client can be connected at a time, as with a real adapter. Use a <see cref="NetworkAdapter"/> if the client is in another program.
 /// </remarks>
 /// <example>
 /// <code>
@@ -380,7 +380,12 @@ public sealed class SimulatedAdapter : ObdConnection
     }
 
     /// <inheritdoc />
-    protected override Stream Open()
+    protected override Stream Open() => Connect();
+
+    /// <summary>
+    /// Opens the connection. <see cref="Open"/> does the same, but only the client can use it.
+    /// </summary>
+    internal Stream Connect()
     {
         lock (_lock)
         {

@@ -57,7 +57,7 @@ public class LinuxBluetoothTests
         adapter.Respond("0100", "7E8 06 41 00 BE 3F A8 12");
         adapter.Respond("0120", "NO DATA");
         adapter.Respond("010D", "7E8 03 41 0D 32");
-        using NetworkAdapter network = new(adapter);
+        using NetworkAdapter network = new(adapter, 0);
 
         using ObdClient client = ObdClient.Connect(new SocketConnection(network.Port));
 
@@ -69,7 +69,7 @@ public class LinuxBluetoothTests
     [Timeout(Timeout, CooperativeCancellation = false)]
     public async Task Closing_the_stream_ends_a_waiting_read()
     {
-        using NetworkAdapter network = new(new SimulatedAdapter());
+        using NetworkAdapter network = new(new SimulatedAdapter(), 0);
         Stream stream = new SocketConnection(network.Port).Open();
 
         Task<int> reading = Task.Factory.StartNew(() => stream.Read(new byte[1]), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
