@@ -15,7 +15,7 @@ using OBD.NET.Units;
 using OBD.NET.Values;
 
 // Reads everything the car supports once and then shows some live values.
-// Everything is read-only. The log contains the unchanged data of the car, so look through it before you share it.
+// With --send it only sends the given commands and shows the answers. Everything else is read-only. The log contains the unchanged data of the car, so look through it before you share it.
 
 // Not every console shows characters such as the degree sign otherwise.
 Console.OutputEncoding = Encoding.UTF8;
@@ -23,10 +23,13 @@ Console.OutputEncoding = Encoding.UTF8;
 string? portName = null;
 string? logFile = null;
 int baudRate = 38400;
+List<string> commands = [];
 for (int i = 0; i < args.Length; i++)
 {
     if ((args[i] == "--log") && (i + 1 < args.Length))
         logFile = args[++i];
+    else if ((args[i] == "--send") && (i + 1 < args.Length))
+        commands.Add(args[++i]);
     else if ((args[i] == "--baud") && (i + 1 < args.Length) && int.TryParse(args[i + 1], out baudRate) && (baudRate > 0))
         i++;
     else if ((portName == null) && !args[i].StartsWith('-'))
@@ -51,8 +54,14 @@ try
     using FileLogger? logger = logFile == null ? null : new FileLogger(logFile);
 
     Console.WriteLine($"Connecting to {portName}. This can take a while. Press Ctrl+C to stop.");
-    await using ObdClient client = await ObdClient.ConnectAsync(new SerialConnection(portName, baudRate), new ObdClientOptions { Logger = logger }, stop.Token);
+    await using ObdClient client = await ObdClient.ConnectAsync(new SerialConnection(portName, baudRate), new ObdClientOptions { Logger = logger, AllowUnrestrictedCommands = commands.Count > 0 }, stop.Token);
     Console.WriteLine($"Connected. The protocol is {client.Protocol}.");
+    if (commands.Count > 0)
+    {
+        await SendCommands(client, commands, stop.Token);
+        return 0;
+    }
+
     await ShowAdapter(client, stop.Token);
 
     IReadOnlyList<Pid> pids = await client.GetSupportedPidsAsync(stop.Token);
@@ -81,12 +90,23 @@ catch (Exception exception) when (exception is ObdException or IOException or Un
 
 static int ShowUsage()
 {
-    Console.WriteLine("Usage: OBD.NET.ConsoleSample <port> [--baud <speed>] [--log <file>]");
+    Console.WriteLine("Usage: OBD.NET.ConsoleSample <port> [--baud <speed>] [--log <file>] [--send <command>]...");
+    Console.WriteLine("  --send   Sends a raw command, for example ATRV or 0105, without any protection. Can be used several times.");
     Console.WriteLine();
 
     string[] ports = [.. SerialPort.GetPortNames().Distinct().Order()];
     Console.WriteLine(ports.Length == 0 ? "This computer has no serial ports." : $"Ports of this computer: {string.Join(", ", ports)}");
     return 1;
+}
+
+// Nothing checks what these commands do, so the client has to be created with AllowUnrestrictedCommands.
+static async Task SendCommands(ObdClient client, IReadOnlyList<string> commands, CancellationToken cancellationToken)
+{
+    foreach (string command in commands)
+    {
+        Console.WriteLine($"> {command}");
+        Console.WriteLine(await client.SendRawCommandAsync(command, cancellationToken: cancellationToken));
+    }
 }
 
 // The adapter answers these itself. Many adapters don't really know the state of the ignition.

@@ -25,7 +25,8 @@ namespace OBD.NET;
 /// All methods can be called from several threads at the same time. The adapter handles one request after the other.
 /// </para>
 /// <para>
-/// Only services that read data are allowed. The only exception is <see cref="ClearTroubleCodes"/>, which has to be turned on with <see cref="ObdClientOptions.AllowClearTroubleCodes"/>.
+/// By default only services that read data are allowed. <see cref="ObdClientOptions.AllowClearTroubleCodes"/> turns on <see cref="ClearTroubleCodes"/>,
+/// and <see cref="ObdClientOptions.AllowUnrestrictedCommands"/> all other services and <see cref="SendRawCommand"/>.
 /// </para>
 /// <para>
 /// If the adapter restarts, for example because the engine was started, the client sets it up again and repeats the request.
@@ -101,6 +102,9 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
     private bool _needsSetup = true;
     private bool _canDetectRestart;
     private bool _isResponding;
+
+    // The app has changed settings of the adapter with a raw command. This is only possible together with _needsSetup.
+    private bool _hasCustomSettings;
 
     // Between its commands the one who listens to the CAN bus doesn't hold the turn.
     private bool _isListening;
@@ -247,6 +251,7 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
     private async ValueTask ResetSettingsAsync(bool isAsync, CancellationToken cancellationToken)
     {
         _needsSetup = true;
+        _hasCustomSettings = false;
         _answerCounter.Clear();
         _target = null;
 
@@ -421,7 +426,8 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
         await EnterAsync(isAsync, cancellationToken).ConfigureAwait(false);
         try
         {
-            ObdResponse response = await ExecuteAsync(command, isAsync, cancellationToken).ConfigureAwait(false);
+            ObdResponse response = command.OnlyReads ? await ExecuteAsync(command, isAsync, cancellationToken).ConfigureAwait(false)
+                                                     : await ExecuteUnrestrictedAsync(command, isAsync, cancellationToken).ConfigureAwait(false);
             return GetAnswers(response, command, hasToBeComplete);
         }
         finally
@@ -431,10 +437,20 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
     }
 
     // Everything that could change something in the car is refused before it reaches the adapter.
-    private static void CheckService(ObdCommand command)
+    private void CheckService(ObdCommand command)
     {
-        if (command.Service is not (0x01 or 0x02 or 0x03 or 0x05 or 0x06 or 0x07 or 0x09 or 0x0A or 0x19 or ManufacturerDataService))
-            throw new InvalidOperationException($"The service {command.Service:X2} of the command '{command.Name}' is not allowed, because it is not known to only read data.");
+        if (!command.OnlyReads && !_options.AllowUnrestrictedCommands)
+            throw new InvalidOperationException($"The service {command.Service:X2} of the command '{command.Name}' is not allowed, because it is not known to only read data. "
+                                              + $"Set {nameof(ObdClientOptions)}.{nameof(ObdClientOptions.AllowUnrestrictedCommands)} to turn on all services.");
+    }
+
+    private async ValueTask<ObdResponse> ExecuteUnrestrictedAsync(ObdCommand command, bool isAsync, CancellationToken cancellationToken)
+    {
+        // After a restart the adapter would send the request to all ECUs instead of the selected one. If this is the case, it is set up again first.
+        if (!_needsSetup)
+            await HasRestartedAsync(isAsync, cancellationToken).ConfigureAwait(false);
+
+        return await ExecuteAsync(command.Request, isAsync, cancellationToken, command.Target, false).ConfigureAwait(false);
     }
 
     // Has to be called by the one whose turn it is.
@@ -480,13 +496,7 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
             if (await TrySelectEcuAsync(target, isAsync, cancellationToken).ConfigureAwait(false)
              && (await TrySendAsync(request, isAsync, cancellationToken).ConfigureAwait(false) is ObdResponse response))
             {
-                // Without a connection to the car the adapter may search again, which takes longer than a normal request.
-                _needsSetup = response.Error == ObdError.UnableToConnect;
-                if (_needsSetup)
-                {
-                    ObdLog.CarLost(_logger);
-                    _options.Metrics.AddRecovery(RecoveryReason.CarLost);
-                }
+                CheckIfCarIsLost(response.Error);
 
                 // Others should not have received the request.
                 return target == null ? response : response.KeepOnly(target.ResponseId);
@@ -502,6 +512,29 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
         }
 
         throw CreateRestartException();
+    }
+
+    // Without a connection to the car the adapter may search again, which takes longer than a normal request.
+    private void CheckIfCarIsLost(ObdError? error)
+    {
+        _needsSetup = error == ObdError.UnableToConnect;
+        if (!_needsSetup)
+            return;
+
+        ObdLog.CarLost(_logger);
+        _options.Metrics.AddRecovery(RecoveryReason.CarLost);
+    }
+
+    // Asks the adapter for something harmless, because a restart is only noticed with the next command.
+    private async ValueTask<bool> HasRestartedAsync(bool isAsync, CancellationToken cancellationToken)
+    {
+        ReadOnlyMemory<byte> answer = await SendAsync(ProtocolCommand, SettingTimeout, isAsync, cancellationToken).ConfigureAwait(false);
+        if (!IsRestarted(Parse(answer)))
+            return false;
+
+        ReportRestart();
+        _session.RequireSynchronization();
+        return true;
     }
 
     private void ReportRestart()

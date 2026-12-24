@@ -42,7 +42,7 @@ public sealed class ObdClientOptions
         get;
         init
         {
-            CheckTimeout(value);
+            CheckTimeout(value, nameof(value));
             field = value;
         }
     } = TimeSpan.FromSeconds(10);
@@ -55,7 +55,7 @@ public sealed class ObdClientOptions
         get;
         init
         {
-            CheckTimeout(value);
+            CheckTimeout(value, nameof(value));
             field = value;
         }
     } = TimeSpan.FromSeconds(30);
@@ -81,6 +81,24 @@ public sealed class ObdClientOptions
     /// This only allows this one method. Own commands are still limited to services that read data.
     /// </remarks>
     public bool AllowClearTroubleCodes { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether own commands can use all services and <see cref="ObdClient.SendRawCommand"/> can be used. The default is <c>false</c>, so that only services that read data are possible.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// This turns off the protection against commands that change something. They can move parts of the car, erase or overwrite data, or stop an ECU from working, and raw commands can also change the adapter permanently.
+    /// Only use this if you know exactly what a command does, never while driving, and never with text from an unknown source.
+    /// </para>
+    /// <para>
+    /// Without an <see cref="EcuAddress"/> a command reaches all ECUs that are responsible for emissions. Commands with a service that is not known to only read data are never repeated automatically.
+    /// If one fails or is cancelled, the car could have executed it anyway.
+    /// </para>
+    /// <para>
+    /// <see cref="ObdClient.ClearTroubleCodes"/> has its own option, <see cref="AllowClearTroubleCodes"/>.
+    /// </para>
+    /// </remarks>
+    public bool AllowUnrestrictedCommands { get; init; }
 
     /// <summary>
     /// Gets the logger that shows what the client does, or <c>null</c> to log nothing, which is the default.
@@ -113,10 +131,10 @@ public sealed class ObdClientOptions
 
     #region Methods
 
-    private static void CheckTimeout(TimeSpan value)
+    internal static void CheckTimeout(TimeSpan value, string parameterName)
     {
-        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(value, TimeSpan.Zero);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(value, TimeSpan.FromDays(1));
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(value, TimeSpan.Zero, parameterName);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(value, TimeSpan.FromDays(1), parameterName);
     }
 
     #endregion

@@ -20,7 +20,7 @@ public sealed partial class ObdClient
     /// <param name="cancellationToken">Stops waiting.</param>
     /// <returns>The value. If several ECUs have answered, it is the one of the ECU with the lowest address, which is usually the engine.</returns>
     /// <exception cref="ObdException">There is no usable answer.</exception>
-    /// <exception cref="InvalidOperationException">The service of the command is not known to only read data.</exception>
+    /// <exception cref="InvalidOperationException">The service of the command is not known to only read data, and <see cref="ObdClientOptions.AllowUnrestrictedCommands"/> is off.</exception>
     /// <exception cref="ObjectDisposedException">The client is disposed.</exception>
     /// <exception cref="OperationCanceledException">The <paramref name="cancellationToken"/> was cancelled.</exception>
     public Reading<T> Query<T>(Pid<T> pid, CancellationToken cancellationToken = default)
@@ -83,7 +83,7 @@ public sealed partial class ObdClient
     /// <param name="cancellationToken">Stops waiting.</param>
     /// <returns>The value. If several ECUs have answered, it is the one of the ECU with the lowest address, which is usually the engine.</returns>
     /// <exception cref="ObdException">There is no usable answer.</exception>
-    /// <exception cref="InvalidOperationException">The service of the command is not known to only read data.</exception>
+    /// <exception cref="InvalidOperationException">The service of the command is not known to only read data, and <see cref="ObdClientOptions.AllowUnrestrictedCommands"/> is off.</exception>
     /// <exception cref="ObjectDisposedException">The client is disposed.</exception>
     /// <exception cref="OperationCanceledException">The <paramref name="cancellationToken"/> was cancelled.</exception>
     public Reading<T> Query<T>(ObdCommand<T> command, CancellationToken cancellationToken = default)
@@ -146,7 +146,7 @@ public sealed partial class ObdClient
     /// <param name="cancellationToken">Stops waiting.</param>
     /// <returns>The value. If several ECUs have answered, it is the one of the ECU with the lowest address, which is usually the engine.</returns>
     /// <exception cref="ObdException">There is no usable answer.</exception>
-    /// <exception cref="InvalidOperationException">The service of the command is not known to only read data.</exception>
+    /// <exception cref="InvalidOperationException">The service of the command is not known to only read data, and <see cref="ObdClientOptions.AllowUnrestrictedCommands"/> is off.</exception>
     /// <exception cref="ObjectDisposedException">The client is disposed.</exception>
     /// <exception cref="OperationCanceledException">The <paramref name="cancellationToken"/> was cancelled.</exception>
     public Reading<object?> Query(ObdCommand command, CancellationToken cancellationToken = default)

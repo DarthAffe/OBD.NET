@@ -49,8 +49,14 @@ public abstract class ObdCommand : IObdDecoder<object?>
 
     /// <summary>
     /// Gets the parameters an ECU repeats in its answer. For trouble codes (service 19) this is only the first one, which tells what is requested.
+    /// Services that do more than reading have too many different rules, so nothing is expected from them.
     /// </summary>
-    internal ReadOnlySpan<byte> RepeatedParameters => (Service == TroubleCodeInformationService) && (_parameters.Length > 1) ? _parameters.AsSpan(0, 1) : _parameters;
+    internal ReadOnlySpan<byte> RepeatedParameters => !OnlyReads ? default : (Service == TroubleCodeInformationService) && (_parameters.Length > 1) ? _parameters.AsSpan(0, 1) : _parameters;
+
+    /// <summary>
+    /// Gets a value indicating whether the service is known to only read data. All others have to be allowed with <see cref="ObdClientOptions.AllowUnrestrictedCommands"/>.
+    /// </summary>
+    internal bool OnlyReads => Service is 0x01 or 0x02 or 0x03 or 0x05 or 0x06 or 0x07 or 0x09 or 0x0A or TroubleCodeInformationService or 0x22;
 
     #endregion
 
@@ -103,7 +109,7 @@ public abstract class ObdCommand : IObdDecoder<object?>
 /// </summary>
 /// <remarks>
 /// Most manufacturers offer more data than the standard defines, usually with the service 22 and a number with two bytes. These numbers, their meaning and the <see cref="EcuAddress"/> are different
-/// for each car, so they have to come from the app. Some ECUs only answer in a special diagnostic session. This is not supported, because it can change how the ECU behaves.
+/// for each car, so they have to come from the app. Some ECUs only answer in a special diagnostic session. The library never starts one by itself, because it can change how the ECU behaves.
 /// </remarks>
 /// <typeparam name="T">The type of the value in the response.</typeparam>
 /// <example>
@@ -125,11 +131,11 @@ public sealed class ObdCommand<T> : ObdCommand, IObdDecoder<T>
     /// <summary>
     /// Defines a command.
     /// </summary>
-    /// <param name="service">The service (also called mode) the command belongs to.</param>
+    /// <param name="service">The service (also called mode) the command belongs to. Services that are not known to only read data have to be allowed with <see cref="ObdClientOptions.AllowUnrestrictedCommands"/>.</param>
     /// <param name="parameters">The bytes that are sent after the service.</param>
     /// <param name="name">The name of the command.</param>
     /// <param name="length">The number of data bytes in the response, not counting the repeated service and parameters, or <c>null</c> if it is unknown or differs between responses.
-    /// With the service 19 only the first parameter is repeated.</param>
+    /// With the service 19 only the first parameter is repeated. With services that are not known to only read data, everything after the service belongs to the data, including repeated parameters.</param>
     /// <param name="decode">The function that reads the value from the data bytes.</param>
     /// <param name="target">The ECU the command is meant for, or <c>null</c> if all ECUs that are responsible for emissions should answer.</param>
     public ObdCommand(byte service, ReadOnlySpan<byte> parameters, string name, int? length, Func<ObdData, T> decode, EcuAddress? target = null)
