@@ -404,6 +404,12 @@ internal sealed class SimulatedAdapter : ObdConnection
             case "I":
                 return [Version];
 
+            case "RV":
+                return ["12.6V"];
+
+            case "IGN":
+                return ["ON"];
+
             case "E0" or "E1":
                 _isEchoOn = AlwaysEchoes || (setting == "E1");
                 return ["OK"];

@@ -53,7 +53,7 @@ try
     Console.WriteLine($"Connecting to {portName}. This can take a while. Press Ctrl+C to stop.");
     await using ObdClient client = await ObdClient.ConnectAsync(new SerialConnection(portName, baudRate), new ObdClientOptions { Logger = logger }, stop.Token);
     Console.WriteLine($"Connected. The protocol is {client.Protocol}.");
-    Console.WriteLine();
+    await ShowAdapter(client, stop.Token);
 
     IReadOnlyList<Pid> pids = await client.GetSupportedPidsAsync(stop.Token);
     await ShowAllValues(client, pids, stop.Token);
@@ -86,6 +86,33 @@ static int ShowUsage()
     string[] ports = [.. SerialPort.GetPortNames().Distinct().Order()];
     Console.WriteLine(ports.Length == 0 ? "This computer has no serial ports." : $"Ports of this computer: {string.Join(", ", ports)}");
     return 1;
+}
+
+// The adapter answers these itself. Many adapters don't really know the state of the ignition.
+static async Task ShowAdapter(ObdClient client, CancellationToken cancellationToken)
+{
+    await ShowIfAvailable("Adapter", async () => FormatAdapter(await client.ReadAdapterInformationAsync(cancellationToken)));
+    await ShowIfAvailable("Battery voltage", async () => $"{await client.ReadBatteryVoltageAsync(cancellationToken)}");
+    await ShowIfAvailable("Ignition", async () => await client.ReadIgnitionStateAsync(cancellationToken) ? "on" : "off");
+    Console.WriteLine();
+}
+
+static string FormatAdapter(AdapterInformation adapter)
+    => $"{adapter.Model} {adapter.HardwareVersion ?? "(unknown hardware version)"}, chip {adapter.Chip}, firmware {adapter.FirmwareVersion ?? "unknown"}, compatible with {adapter.CompatibleWith}";
+
+static async Task ShowIfAvailable(string name, Func<Task<string>> read)
+{
+    string text;
+    try
+    {
+        text = await read();
+    }
+    catch (ObdException exception) when (exception.Error != ObdError.ConnectionLost)
+    {
+        text = exception.Error == ObdError.UnknownCommand ? "not supported" : $"failed ({exception.Error})";
+    }
+
+    Console.WriteLine($"{name}: {text}");
 }
 
 // The PIDs are only known at runtime here, so the values are objects.

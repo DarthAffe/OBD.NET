@@ -483,9 +483,7 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
                 return target == null ? response : response.KeepOnly(target.ResponseId);
             }
 
-            _needsSetup = true;
-            ObdLog.AdapterRestarted(_logger);
-            _options.Metrics.AddRecovery(RecoveryReason.AdapterRestarted);
+            ReportRestart();
 
             // The answer could have been the startup banner. In this case the one of the request is still missing.
             _session.RequireSynchronization();
@@ -494,8 +492,17 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
                 throw new ObdException(ObdError.AdapterReset, "The adapter has restarted during the request. The car could have received it anyway.");
         }
 
-        throw new ObdException(ObdError.AdapterReset, "The adapter keeps restarting. Check its power supply.");
+        throw CreateRestartException();
     }
+
+    private void ReportRestart()
+    {
+        _needsSetup = true;
+        ObdLog.AdapterRestarted(_logger);
+        _options.Metrics.AddRecovery(RecoveryReason.AdapterRestarted);
+    }
+
+    private static ObdException CreateRestartException() => new(ObdError.AdapterReset, "The adapter keeps restarting. Check its power supply.");
 
     // Returns null if the adapter has restarted.
     private async ValueTask<ObdResponse?> TrySendAsync(byte[] request, bool isAsync, CancellationToken cancellationToken)
