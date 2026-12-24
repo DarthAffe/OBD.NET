@@ -50,6 +50,18 @@ public class UnrestrictedServicesTests
         Assert.AreEqual(expected, (await client.QueryAsync(new ObdCommand<string>(0x2E, [0xF1, 0x90, 0x01], "Test", null, d => Convert.ToHexString(d.Bytes)))).Value);
     }
 
+    // The ECU doesn't repeat the second parameter.
+    [TestMethod]
+    [Timeout(Timeout, CooperativeCancellation = false)]
+    public async Task Sends_service_21_with_several_parameters()
+    {
+        SimulatedAdapter adapter = CreateAdapter();
+        adapter.Respond("210101", "7E8 03 61 01 05");
+        await using ObdClient client = await Connect(adapter, true);
+
+        Assert.AreEqual("0105", (await client.QueryAsync(new ObdCommand<string>(0x21, [0x01, 0x01], "Test", null, d => Convert.ToHexString(d.Bytes)))).Value);
+    }
+
     [TestMethod]
     [Timeout(Timeout, CooperativeCancellation = false)]
     public async Task Reports_a_rejection()

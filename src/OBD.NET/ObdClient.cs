@@ -440,7 +440,7 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
     private void CheckService(ObdCommand command)
     {
         if (!command.OnlyReads && !_options.AllowUnrestrictedCommands)
-            throw new InvalidOperationException($"The service {command.Service:X2} of the command '{command.Name}' is not allowed, because it is not known to only read data. "
+            throw new InvalidOperationException($"The command '{command.Name}' with the service {command.Service:X2} is not allowed, because it is not known to only read data. "
                                               + $"Set {nameof(ObdClientOptions)}.{nameof(ObdClientOptions.AllowUnrestrictedCommands)} to turn on all services.");
     }
 
@@ -457,7 +457,7 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
     private async ValueTask<ObdResponse> ExecuteAsync(ObdCommand command, bool isAsync, CancellationToken cancellationToken)
     {
         // Other services can have a different number of answers each time. Old cars with J1850 may not be able to handle requests that follow each other too fast.
-        bool isPredictable = (command.Service == Pid.LiveDataService) || ((command.Service == ManufacturerDataService) && (command.Target != null));
+        bool isPredictable = (command.Service == Pid.LiveDataService) || ((command.Service is ManufacturerDataService or ObdCommand.LocalDataService) && (command.Target != null));
         if (!_canLimitAnswers || !isPredictable || (command.Parameters.Length > CombinedRequest.MaximumCount) || (Protocol is ObdProtocol.J1850Pwm or ObdProtocol.J1850Vpw))
             return await ExecuteAsync(command.Request, isAsync, cancellationToken, command.Target).ConfigureAwait(false);
 

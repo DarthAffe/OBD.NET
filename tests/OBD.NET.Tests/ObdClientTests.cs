@@ -26,7 +26,7 @@ public class ObdClientTests
     private static readonly string[] PermanentCommands = ["ATSP", "ATPP", "ATSD", "ATCV", "ATM1"];
 
     // The services that only read data.
-    private static readonly byte[] AllowedServices = [0x01, 0x02, 0x03, 0x05, 0x06, 0x07, 0x09, 0x0A, 0x19, 0x22];
+    private static readonly byte[] AllowedServices = [0x01, 0x02, 0x03, 0x05, 0x06, 0x07, 0x09, 0x0A, 0x19, 0x21, 0x22];
 
     #endregion
 
@@ -317,6 +317,25 @@ public class ObdClientTests
             await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => client.QueryAsync((ObdCommand)command));
         }
 
+        Assert.AreEqual(count, adapter.Commands.Count);
+    }
+
+    // The second parameter 04 means that the ECU repeats its answer as fast as possible until it is stopped.
+    [TestMethod]
+    [DataRow()]
+    [DataRow((byte)0x01, (byte)0x04)]
+    [DataRow((byte)0x01, (byte)0x02, (byte)0x03)]
+    [Timeout(Timeout, CooperativeCancellation = false)]
+    public async Task Refuses_service_21_unless_it_has_exactly_one_parameter(params byte[] parameters)
+    {
+        SimulatedAdapter adapter = CreateAdapter();
+        using ObdClient client = ObdClient.Connect(adapter);
+        int count = adapter.Commands.Count;
+
+        ObdCommand<int> command = new(0x21, parameters, "Test", null, _ => 0);
+        Assert.IsFalse(command.OnlyReads);
+        Assert.ThrowsExactly<InvalidOperationException>(() => client.Query(command));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => client.TryQueryAsync(command));
         Assert.AreEqual(count, adapter.Commands.Count);
     }
 

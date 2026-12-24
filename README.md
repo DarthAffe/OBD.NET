@@ -189,7 +189,7 @@ Pressure pressure = client.Query(MyPids.Sensor).Value;
 ObdClientOptions options = new() { Pids = [.. Pids.All, MyPids.Sensor] };
 ```
 
-Data that is defined by the manufacturer usually needs the service 22 and the address of an ECU. Numbers, formulas and addresses are different for each car, these are only an example:
+Data that is defined by the manufacturer usually needs the service 22 (21 on some older cars) and the address of an ECU. Numbers, formulas and addresses are different for each car, these are only an example:
 
 ```csharp
 ObdCommand<Temperature> transmission = new(0x22, [0x19, 0x40], "Transmission temperature", 1, d => Temperature.FromCelsius(d[0] - 40), new EcuAddress(0x7E1));

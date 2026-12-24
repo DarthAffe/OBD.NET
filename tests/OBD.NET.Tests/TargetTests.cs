@@ -100,6 +100,31 @@ public class TargetTests
         Assert.AreEqual($"{select} 221940 {reset} 010D", string.Join(' ', adapter.Commands.Skip(count)));
     }
 
+    // Mostly used by cars from before CAN, but some use it there too.
+    [TestMethod]
+    [DataRow("5", 0x8210F1U, 0x10U, "86 F1 10 41 00 00 18 00 00", new[] { "85 F1 10 61 01 05 06 07" }, 1)]
+    [DataRow("6", 0x7E0U, 0x7E8U, "7E8 06 41 00 00 18 00 00", new[] { "7E8 05 61 01 05 06 07" }, 1)]
+    [DataRow("6", 0x7E0U, 0x7E8U, "7E8 06 41 00 00 18 00 00", new[] { "7E8 10 09 61 01 05 06 07 08", "7E8 21 09 0A 0B 55 55 55 55" }, 2)]
+    [Timeout(Timeout, CooperativeCancellation = false)]
+    public async Task Reads_the_data_of_older_cars(string protocol, uint request, uint response, string supported, string[] answer, int lineCount)
+    {
+        SimulatedAdapter adapter = new() { Protocol = protocol };
+        adapter.Respond("0100", AddChecksum(supported, protocol));
+        adapter.RespondTo($"{request:X}", "2101", [.. answer.Select(x => AddChecksum(x, protocol))]);
+        using ObdClient client = ObdClient.Connect(adapter);
+        ObdCommand<string> command = new(0x21, [0x01], "Test", null, d => Convert.ToHexString(d.Bytes), new EcuAddress(request));
+        Reading<string> expected = new(lineCount == 1 ? "050607" : "05060708090A0B", response);
+
+        // The number isn't part of the data.
+        for (int i = 0; i < 2; i++)
+        {
+            Assert.AreEqual(expected, client.Query(command));
+            Assert.AreEqual(expected, await client.QueryAsync(command));
+        }
+
+        Assert.AreEqual($"2101 2101 2101{lineCount} 2101{lineCount}", string.Join(' ', adapter.Commands.TakeLast(4)));
+    }
+
     [TestMethod]
     [DataRow("6", 0x18DA10F1U)]
     [DataRow("7", 0x7E0U)]

@@ -91,7 +91,7 @@ public sealed class ObdClientOptions
     /// Only use this if you know exactly what a command does, never while driving, and never with text from an unknown source.
     /// </para>
     /// <para>
-    /// Without an <see cref="EcuAddress"/> a command reaches all ECUs that are responsible for emissions. Commands with a service that is not known to only read data are never repeated automatically.
+    /// Without an <see cref="EcuAddress"/> a command reaches all ECUs that are responsible for emissions. Commands that are not known to only read data are never repeated automatically.
     /// If one fails or is cancelled, the car could have executed it anyway.
     /// </para>
     /// <para>
