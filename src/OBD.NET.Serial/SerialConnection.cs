@@ -13,8 +13,9 @@ namespace OBD.NET.Serial;
 /// <see cref="SerialPort.GetPortNames"/> lists the ports of the computer.
 /// </para>
 /// <para>
-/// If the port can't be opened, connecting fails with the exception of <see cref="SerialPort.Open"/>. This is an <see cref="UnauthorizedAccessException"/> if another app uses the port or
+/// If the port can't be opened, connecting fails with the exception of <see cref="SerialPort.Open"/>. On Windows, this is an <see cref="UnauthorizedAccessException"/> if another app uses the port or
 /// if the user is not allowed to, an <see cref="ArgumentException"/> if the name is not the one of a serial port, and otherwise an <see cref="IOException"/>.
+/// On Linux and macOS, it is nearly always an <see cref="UnauthorizedAccessException"/>, even if there is no such port. Its inner exception contains the real reason.
 /// </para>
 /// </remarks>
 /// <example>

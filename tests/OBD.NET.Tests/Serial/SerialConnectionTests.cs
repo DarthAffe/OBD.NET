@@ -56,8 +56,17 @@ public class SerialConnectionTests
     {
         SerialConnection connection = new(MissingPort);
 
-        Assert.Throws<IOException>(() => ObdClient.Connect(connection));
-        await Assert.ThrowsAsync<IOException>(() => ObdClient.ConnectAsync(connection));
+        AssertIsMissing(Assert.Throws<Exception>(() => ObdClient.Connect(connection)));
+        AssertIsMissing(await Assert.ThrowsAsync<Exception>(() => ObdClient.ConnectAsync(connection)));
+    }
+
+    // Other systems than Windows only tell the reason in the inner exception.
+    private static void AssertIsMissing(Exception exception)
+    {
+        if (OperatingSystem.IsWindows())
+            Assert.IsInstanceOfType<IOException>(exception);
+        else
+            Assert.IsInstanceOfType<IOException>(Assert.IsInstanceOfType<UnauthorizedAccessException>(exception).InnerException);
     }
 
     // Only Windows has fixed names for serial ports.
