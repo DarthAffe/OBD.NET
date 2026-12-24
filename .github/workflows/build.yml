@@ -15,6 +15,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
 
+    # The build for Android has a job of its own, so that it doesn't depend on what is installed on these computers.
+    env:
+      BuildAndroid: false
+
     strategy:
       fail-fast: false
       matrix:
@@ -37,3 +41,26 @@ jobs:
 
       - name: Test
         run: dotnet test OBD.NET.slnx -c Release --no-build
+
+  android:
+    name: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      BuildAndroid: true
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 11.0.x
+
+      - name: Install the Android workload
+        run: dotnet workload install android
+
+      - name: Build
+        run: dotnet build src/OBD.NET.Bluetooth -c Release -f net10.0-android

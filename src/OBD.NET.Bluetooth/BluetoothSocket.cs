@@ -6,7 +6,7 @@ using System.Threading;
 namespace OBD.NET.Bluetooth;
 
 /// <summary>
-/// The parts of a connection that are the same on all systems with Bluetooth sockets.
+/// The parts of a connection that are the same on all systems.
 /// </summary>
 internal static class BluetoothSocket
 {
@@ -25,7 +25,10 @@ internal static class BluetoothSocket
     /// <summary>
     /// Runs something that uses the socket and closes the socket if it fails or takes too long.
     /// </summary>
-    public static T Run<T>(Socket socket, TimeSpan timeout, Func<T> action)
+    /// <param name="socket">The socket, or what closes it. Disposing it has to end every waiting call.</param>
+    /// <param name="timeout">How long the <paramref name="action"/> may take.</param>
+    /// <param name="action">What to do with the socket.</param>
+    public static T Run<T>(IDisposable socket, TimeSpan timeout, Func<T> action)
     {
         using CancellationTokenSource cancellation = new(timeout > TimeSpan.Zero ? timeout : TimeSpan.Zero);
         try

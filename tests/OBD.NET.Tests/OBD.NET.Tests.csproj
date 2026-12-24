@@ -10,6 +10,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Only part of the build for Android, which the tests can't use. -->
+    <Compile Include="..\..\src\OBD.NET.Bluetooth\AndroidStream.cs" Link="Bluetooth\AndroidStream.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\OBD.NET\OBD.NET.csproj" />
     <ProjectReference Include="..\..\src\OBD.NET.Bluetooth\OBD.NET.Bluetooth.csproj" />
     <ProjectReference Include="..\..\src\OBD.NET.Serial\OBD.NET.Serial.csproj" />
