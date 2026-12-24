@@ -3,6 +3,7 @@ using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using OBD.NET.Bluetooth;
@@ -115,14 +116,17 @@ public class BluetoothConnectionTests
     }
 
     [TestMethod]
-    [OSCondition(ConditionMode.Exclude, OperatingSystems.Windows)]
+    [OSCondition(ConditionMode.Exclude, OperatingSystems.Windows | OperatingSystems.Linux)]
     public void Tells_that_other_systems_are_not_supported()
     {
         ObdConnection connection = new BluetoothConnection(Address);
-
         Assert.ThrowsExactly<PlatformNotSupportedException>(() => connection.Open());
-        Assert.ThrowsExactly<PlatformNotSupportedException>(() => BluetoothConnection.GetPairedDevices());
     }
+
+    [TestMethod]
+    [OSCondition(ConditionMode.Exclude, OperatingSystems.Windows)]
+    public void Tells_that_other_systems_can_not_list_the_devices()
+        => Assert.ThrowsExactly<PlatformNotSupportedException>(() => BluetoothConnection.GetPairedDevices());
 
     [TestMethod]
     [Timeout(Timeout, CooperativeCancellation = false)]
@@ -143,7 +147,7 @@ public class BluetoothConnectionTests
         using NetworkAdapter network = new(CreateAdapter());
         Socket socket = CreateSocket();
 
-        WindowsBluetooth.Connect(socket, new IPEndPoint(IPAddress.Loopback, network.Port), TimeSpan.FromSeconds(10)).Dispose();
+        BluetoothSocket.Connect(socket, new IPEndPoint(IPAddress.Loopback, network.Port), TimeSpan.FromSeconds(10)).Dispose();
 
         Assert.IsTrue(socket.SafeHandle.IsClosed);
     }
@@ -157,7 +161,7 @@ public class BluetoothConnectionTests
         reserved.Bind(new IPEndPoint(IPAddress.Loopback, 0));
         Socket socket = CreateSocket();
 
-        SocketException exception = Assert.ThrowsExactly<SocketException>(() => WindowsBluetooth.Connect(socket, reserved.LocalEndPoint!, TimeSpan.FromSeconds(10)));
+        SocketException exception = Assert.ThrowsExactly<SocketException>(() => BluetoothSocket.Connect(socket, reserved.LocalEndPoint!, TimeSpan.FromSeconds(10)));
 
         Assert.AreEqual(SocketError.ConnectionRefused, exception.SocketErrorCode);
         Assert.IsTrue(socket.SafeHandle.IsClosed);
@@ -170,10 +174,34 @@ public class BluetoothConnectionTests
         using NetworkAdapter network = new(CreateAdapter());
         Socket socket = CreateSocket();
 
-        SocketException exception = Assert.ThrowsExactly<SocketException>(() => WindowsBluetooth.Connect(socket, new IPEndPoint(IPAddress.Loopback, network.Port), TimeSpan.Zero));
+        SocketException exception = Assert.ThrowsExactly<SocketException>(() => BluetoothSocket.Connect(socket, new IPEndPoint(IPAddress.Loopback, network.Port), TimeSpan.Zero));
 
         Assert.AreEqual(SocketError.TimedOut, exception.SocketErrorCode);
         Assert.IsTrue(socket.SafeHandle.IsClosed);
+    }
+
+    [TestMethod]
+    [Timeout(Timeout, CooperativeCancellation = false)]
+    public void Does_not_return_a_connection_that_was_closed_at_the_last_moment()
+    {
+        Socket socket = CreateSocket();
+
+        SocketException exception = Assert.ThrowsExactly<SocketException>(() => BluetoothSocket.Run(socket, TimeSpan.FromMilliseconds(1), () =>
+        {
+            SpinWait.SpinUntil(() => socket.SafeHandle.IsClosed);
+            return true;
+        }));
+
+        Assert.AreEqual(SocketError.TimedOut, exception.SocketErrorCode);
+    }
+
+    [TestMethod]
+    [Timeout(Timeout, CooperativeCancellation = false)]
+    public void Gives_up_at_once_if_the_time_is_already_over()
+    {
+        using Socket socket = CreateSocket();
+        SocketException exception = Assert.ThrowsExactly<SocketException>(() => BluetoothSocket.Run(socket, TimeSpan.FromSeconds(-5), () => true));
+        Assert.AreEqual(SocketError.TimedOut, exception.SocketErrorCode);
     }
 
     private static WindowsBluetooth.DeviceInformation CreateDevice(string name)
@@ -203,7 +231,7 @@ public class BluetoothConnectionTests
         public override string Name => "Bluetooth";
 
         protected internal override Stream Open()
-            => WindowsBluetooth.Connect(CreateSocket(), new IPEndPoint(IPAddress.Loopback, port), TimeSpan.FromSeconds(10));
+            => BluetoothSocket.Connect(CreateSocket(), new IPEndPoint(IPAddress.Loopback, port), TimeSpan.FromSeconds(10));
     }
 
     #endregion

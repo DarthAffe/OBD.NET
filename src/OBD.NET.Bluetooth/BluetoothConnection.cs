@@ -12,14 +12,14 @@ namespace OBD.NET.Bluetooth;
 /// </summary>
 /// <remarks>
 /// <para>
-/// This currently works on Windows only. Other systems throw a <see cref="PlatformNotSupportedException"/>. Adapters that only support Bluetooth Low Energy can't be used.
+/// This works on Windows and Linux. Other systems throw a <see cref="PlatformNotSupportedException"/>. Adapters that only support Bluetooth Low Energy can't be used.
 /// </para>
 /// <para>
-/// The adapter has to be paired in the settings of the system first. <see cref="GetPairedDevices"/> lists the ones that are.
+/// The adapter has to be paired in the settings of the system first. On Windows, <see cref="GetPairedDevices"/> lists the ones that are. On Linux, the command <c>bluetoothctl devices</c> shows their addresses.
 /// </para>
 /// <para>
 /// If the adapter can't be reached, connecting usually fails with a <see cref="SocketException"/> after about 5 seconds, and after 30 seconds at the latest.
-/// Its error is <see cref="SocketError.NetworkDown"/> if Bluetooth is turned off.
+/// If Bluetooth is turned off, its error is <see cref="SocketError.NetworkDown"/> on Windows and <see cref="SocketError.HostUnreachable"/> on Linux.
 /// </para>
 /// </remarks>
 /// <example>
@@ -49,12 +49,12 @@ public sealed class BluetoothConnection : ObdConnection
     public override string Name { get; }
 
     /// <summary>
-    /// Gets the address as a number, like Windows uses it.
+    /// Gets the address as a number, like the systems use it.
     /// </summary>
     internal ulong AddressValue { get; }
 
     /// <summary>
-    /// Gets how long the adapter may take to accept the connection. Windows gives up earlier if the adapter is not in range.
+    /// Gets how long the adapter may take to accept the connection. The systems give up earlier if the adapter is not in range.
     /// </summary>
     internal TimeSpan ConnectTimeout { get; init; } = TimeSpan.FromSeconds(30);
 
@@ -86,19 +86,29 @@ public sealed class BluetoothConnection : ObdConnection
     #region Methods
 
     /// <summary>
-    /// Lists the devices that are paired with this computer. This can include other devices than adapters, such as headphones, and devices that are not in range.
+    /// Lists the devices that are paired with this computer. This only works on Windows. It can include other devices than adapters, such as headphones, and devices that are not in range.
     /// </summary>
     /// <returns>A connection for each device. This is empty if there are none or if Bluetooth is turned off.</returns>
     /// <exception cref="PlatformNotSupportedException">This system is not supported.</exception>
     public static IReadOnlyList<BluetoothConnection> GetPairedDevices()
-        => OperatingSystem.IsWindows() ? WindowsBluetooth.GetPairedDevices() : throw CreateNotSupportedException();
+    {
+        if (OperatingSystem.IsWindows())
+            return WindowsBluetooth.GetPairedDevices();
+
+        throw new PlatformNotSupportedException("Listing the paired Bluetooth devices is currently only supported on Windows.");
+    }
 
     /// <inheritdoc />
     protected override Stream Open()
-        => OperatingSystem.IsWindows() ? WindowsBluetooth.Connect(AddressValue, ConnectTimeout) : throw CreateNotSupportedException();
+    {
+        if (OperatingSystem.IsWindows())
+            return WindowsBluetooth.Connect(AddressValue, ConnectTimeout);
 
-    private static PlatformNotSupportedException CreateNotSupportedException()
-        => new("Bluetooth is currently only supported on Windows.");
+        if (OperatingSystem.IsLinux())
+            return LinuxBluetooth.Connect(AddressValue, ConnectTimeout);
+
+        throw new PlatformNotSupportedException("Bluetooth is currently only supported on Windows and Linux.");
+    }
 
     #endregion
 }

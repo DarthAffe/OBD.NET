@@ -94,6 +94,8 @@ public sealed class TcpConnection : ObdConnection
             using (timeout.Token.Register(socket.Dispose))
                 socket.Connect(Host, Port);
 
+            // The time can be over just after the connection was established.
+            timeout.Token.ThrowIfCancellationRequested();
             return new NetworkStream(socket, true);
         }
         catch
@@ -110,11 +112,11 @@ public sealed class TcpConnection : ObdConnection
     protected override async ValueTask<Stream> OpenAsync(CancellationToken cancellationToken)
     {
         Socket socket = CreateSocket();
-        using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(ConnectTimeout);
+        using CancellationTokenSource timeout = new(ConnectTimeout);
+        using CancellationTokenSource cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
         try
         {
-            await socket.ConnectAsync(Host, Port, timeout.Token).ConfigureAwait(false);
+            await socket.ConnectAsync(Host, Port, cancellation.Token).ConfigureAwait(false);
             return new NetworkStream(socket, true);
         }
         catch (Exception exception)

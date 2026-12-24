@@ -1,12 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Net;
 using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
-using System.Threading;
 
 namespace OBD.NET.Bluetooth;
 
@@ -19,31 +17,7 @@ internal static partial class WindowsBluetooth
 
     [SupportedOSPlatform("windows")]
     public static Stream Connect(ulong address, TimeSpan timeout)
-        => Connect(new Socket(RfcommEndPoint.Family, SocketType.Stream, RfcommEndPoint.Protocol), new RfcommEndPoint(address), timeout);
-
-    /// <summary>
-    /// Connects the socket. The returned stream owns it, and it is closed if this fails.
-    /// </summary>
-    public static NetworkStream Connect(Socket socket, EndPoint endPoint, TimeSpan timeout)
-    {
-        using CancellationTokenSource cancellation = new(timeout);
-        try
-        {
-            // Closing the socket is the only way to end a blocking attempt.
-            using (cancellation.Token.Register(socket.Dispose))
-                socket.Connect(endPoint);
-
-            return new NetworkStream(socket, true);
-        }
-        catch
-        {
-            socket.Dispose();
-            if (cancellation.IsCancellationRequested)
-                throw new SocketException((int)SocketError.TimedOut);
-
-            throw;
-        }
-    }
+        => BluetoothSocket.Connect(new Socket(RfcommEndPoint.Family, SocketType.Stream, RfcommEndPoint.Protocol), new RfcommEndPoint(address), timeout);
 
     [SupportedOSPlatform("windows")]
     public static IReadOnlyList<BluetoothConnection> GetPairedDevices()

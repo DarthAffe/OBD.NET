@@ -119,7 +119,7 @@ static int ShowUsage()
     Console.WriteLine("       OBD.NET.ConsoleSample --wifi <address> [--log <file>] [--send <command>]...");
     Console.WriteLine("       OBD.NET.ConsoleSample --bluetooth <address> [--log <file>] [--send <command>]...");
     Console.WriteLine("  --wifi       Uses a WiFi adapter. Its address usually is 192.168.0.10.");
-    Console.WriteLine("  --bluetooth  Uses a paired Bluetooth adapter without a serial port. Only on Windows.");
+    Console.WriteLine("  --bluetooth  Uses a paired Bluetooth adapter without a serial port. Only on Windows and Linux.");
     Console.WriteLine("  --send       Sends a raw command, for example ATRV or 0105, without any protection. Can be used several times.");
     Console.WriteLine();
 
@@ -132,6 +132,10 @@ static int ShowUsage()
         Console.WriteLine(devices.Count == 0 ? "No Bluetooth devices are paired, or Bluetooth is turned off." : "Paired Bluetooth devices:");
         foreach (BluetoothConnection device in devices)
             Console.WriteLine($"  {device.Address}  {device.Name}");
+    }
+    else if (OperatingSystem.IsLinux())
+    {
+        Console.WriteLine("The command 'bluetoothctl devices' lists the Bluetooth devices.");
     }
 
     return 1;
