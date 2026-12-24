@@ -24,6 +24,7 @@ public class AdapterSessionRecoveryTests
     private const int Timeout = 20_000;
 
     private static readonly TimeSpan Short = TimeSpan.FromMilliseconds(50);
+    private static readonly TimeSpan Closing = TimeSpan.FromMilliseconds(200);
     private static readonly TimeSpan Long = TimeSpan.FromSeconds(5);
 
     #endregion
@@ -319,7 +320,53 @@ public class AdapterSessionRecoveryTests
         Assert.AreEqual("41 0D 32\r\r", await Send(session, "010D", isAsync));
 
         adapter.IsWriteBlocked = true;
+        adapter.DisposeDelay = Closing;
         Assert.IsInstanceOfType<TimeoutException>((await AssertFails(ObdError.ConnectionLost, () => Send(session, "010C", isAsync))).InnerException);
+        Assert.IsFalse(adapter.IsOpen);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    [Timeout(Timeout, CooperativeCancellation = false)]
+    public async Task Is_closed_before_a_waiting_request_fails(bool isAsync)
+    {
+        SimulatedAdapter adapter = CreateAdapter();
+        adapter.Hold("0100");
+        adapter.DisposeDelay = Closing;
+        await using AdapterSession session = new(adapter.Open(), NullLogger.Instance);
+
+        Task<string> request = Task.Run(() => Send(session, "0100", isAsync));
+        await WaitUntil(() => adapter.Commands.Contains("0100"));
+        adapter.Unplug();
+
+        // The port is free, so that the app can connect again.
+        await AssertFails(ObdError.ConnectionLost, () => request);
+        Assert.IsFalse(adapter.IsOpen);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    [Timeout(Timeout, CooperativeCancellation = false)]
+    public async Task Disposing_waits_until_a_lost_connection_is_closed(bool isAsync)
+    {
+        SimulatedAdapter adapter = CreateAdapter();
+
+        // Longer than the other tests need, because the test itself has to be in time as well.
+        adapter.DisposeDelay = TimeSpan.FromSeconds(1);
+        Stream stream = adapter.Open();
+        AdapterSession session = new(stream, NullLogger.Instance);
+
+        // The session has noticed it and is closing the stream now.
+        adapter.Unplug();
+        await WaitUntil(() => !stream.CanRead);
+
+        if (isAsync)
+            await session.DisposeAsync();
+        else
+            session.Dispose();
+
         Assert.IsFalse(adapter.IsOpen);
     }
 

@@ -140,6 +140,7 @@ internal sealed class SimulatedStream(SimulatedAdapter adapter) : Stream
             }
 
             _closed.TrySetResult();
+            Thread.Sleep(adapter.DisposeDelay);
             adapter.Release(this);
 
             if (adapter.DisposeError != null)

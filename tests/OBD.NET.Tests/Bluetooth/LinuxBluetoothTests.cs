@@ -71,12 +71,15 @@ public class LinuxBluetoothTests
         using NetworkAdapter network = new(new SimulatedAdapter());
         Stream stream = new SocketConnection(network.Port).Open();
 
-        Task reading = Task.Factory.StartNew(() => stream.Read(new byte[1]), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        Task<int> reading = Task.Factory.StartNew(() => stream.Read(new byte[1]), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         await Task.Delay(200);
         Assert.IsFalse(reading.IsCompleted);
 
         stream.Dispose();
-        await Assert.ThrowsAsync<Exception>(() => reading);
+
+        // Depending on what .NET does first, it throws or returns 0. The library accepts both.
+        await ((Task)reading).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        Assert.IsTrue(reading.IsFaulted || (reading.Result == 0));
     }
 
     [TestMethod]

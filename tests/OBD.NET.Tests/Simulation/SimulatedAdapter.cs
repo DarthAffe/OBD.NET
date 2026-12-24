@@ -114,6 +114,11 @@ internal sealed class SimulatedAdapter : ObdConnection
     public Exception? WriteError { get; set; }
 
     /// <summary>
+    /// Gets or sets how long closing the stream takes. Until then the adapter is still in use, but reads and writes already fail.
+    /// </summary>
+    public TimeSpan DisposeDelay { get; set; }
+
+    /// <summary>
     /// Gets or sets the exception that is thrown after closing the stream.
     /// </summary>
     public Exception? DisposeError { get; set; }
@@ -252,6 +257,15 @@ internal sealed class SimulatedAdapter : ObdConnection
             _stream?.Disconnect(error);
             _stream = null;
         }
+    }
+
+    /// <summary>
+    /// Ends the connection like <see cref="Disconnect"/>, but as with a serial port the adapter stays in use until the stream is closed.
+    /// </summary>
+    public void Unplug(Exception? error = null)
+    {
+        lock (_lock)
+            _stream?.Disconnect(error);
     }
 
     protected internal override Stream Open()

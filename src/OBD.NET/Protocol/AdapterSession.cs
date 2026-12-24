@@ -59,6 +59,9 @@ internal sealed class AdapterSession : IDisposable, IAsyncDisposable
     // Held for the whole duration of a request, so that the next command is only sent after the prompt.
     private readonly SemaphoreSlim _turn = new(1, 1);
 
+    // Held while the stream is being closed, so that everybody who closes it waits until it is done.
+    private readonly Lock _closeLock = new();
+
     // Protects everything below, which is used by the requests and the read loop.
     private readonly Lock _lock = new();
     private readonly ArrayBufferWriter<byte> _received = new();
@@ -536,7 +539,13 @@ internal sealed class AdapterSession : IDisposable, IAsyncDisposable
     /// <returns>A task that ends when the connection is closed.</returns>
     public async ValueTask DisposeAsync()
     {
-        BeginDispose();
+        if (BeginDispose())
+        {
+            // Another thread may still be closing the lost connection. This waits for it without blocking the caller.
+            await Task.Run(CloseStream).ConfigureAwait(false);
+            return;
+        }
+
         try
         {
             await _stream.DisposeAsync().ConfigureAwait(false);
@@ -547,24 +556,30 @@ internal sealed class AdapterSession : IDisposable, IAsyncDisposable
         }
     }
 
-    private void BeginDispose()
+    // Returns whether the connection was already lost.
+    private bool BeginDispose()
     {
+        bool isLost;
         lock (_lock)
         {
+            isLost = _error != null;
             _isDisposed = true;
             FailPending();
         }
 
         _writeWatchdog.Dispose();
+        return isLost;
     }
 
     // The connection is lost. There is no way to continue with this session, so it also gives the port free.
     private void Fail(Exception error)
     {
+        bool isDisposed;
         bool isNew;
         lock (_lock)
         {
-            isNew = !_isDisposed && (_error == null);
+            isDisposed = _isDisposed;
+            isNew = !isDisposed && (_error == null);
             _error ??= error;
         }
 
@@ -572,10 +587,12 @@ internal sealed class AdapterSession : IDisposable, IAsyncDisposable
         if (isNew)
             ObdLog.ConnectionLost(_logger, error);
 
+        // Before the requests fail, so that the app can connect again right away. A disposed session is closed by whoever has disposed it.
+        if (!isDisposed)
+            CloseStream();
+
         lock (_lock)
             FailPending();
-
-        CloseStream();
     }
 
     private void FailPending()
@@ -592,14 +609,15 @@ internal sealed class AdapterSession : IDisposable, IAsyncDisposable
 
     private void CloseStream()
     {
-        try
-        {
-            _stream.Dispose();
-        }
-        catch
-        {
-            // Some streams throw when the adapter was unplugged. The connection is gone either way.
-        }
+        lock (_closeLock)
+            try
+            {
+                _stream.Dispose();
+            }
+            catch
+            {
+                // Some streams throw when the adapter was unplugged. The connection is gone either way.
+            }
     }
 
     private void ThrowIfClosed()
