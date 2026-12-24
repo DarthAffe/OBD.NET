@@ -15,12 +15,13 @@ using Android.Widget;
 using Microsoft.Extensions.Logging;
 using OBD.NET.Bluetooth;
 using OBD.NET.Commands;
+using OBD.NET.Connections;
 using OBD.NET.ConsoleSample;
 
 namespace OBD.NET.AndroidSample;
 
 /// <summary>
-/// Lists the paired Bluetooth devices and shows live values of the car after one of them was selected. This is read-only.
+/// Lists the paired Bluetooth devices, or the ones nearby that use Bluetooth Low Energy. Shows live values of the car after one of them was selected. This is read-only.
 /// </summary>
 /// <remarks>
 /// Android may pause the app as soon as it is not visible anymore. An app that has to continue in the background needs a foreground service.
@@ -32,10 +33,12 @@ public sealed partial class MainActivity : Activity
 
     private const int PermissionRequest = 1;
     private const int SaveLogRequest = 2;
+    private const int SearchPermissionRequest = 3;
 
     private const long MaximumLogLength = 5 * 1024 * 1024;
 
     private static readonly TimeSpan Interval = TimeSpan.FromMilliseconds(200);
+    private static readonly TimeSpan SearchDuration = TimeSpan.FromSeconds(5);
 
     #endregion
 
@@ -44,14 +47,16 @@ public sealed partial class MainActivity : Activity
     // Shared, because Android can create the activity again while the old one is still closing its connection.
     private static FileLogger? _logger;
 
-    private IReadOnlyList<BluetoothConnection> _devices = [];
+    private IReadOnlyList<ObdConnection> _devices = [];
+    private bool _hasSearched;
 
-    // Only set while there is a connection.
+    // Only set while the app is searching or connected.
     private CancellationTokenSource? _stop;
 
     private TextView _status = null!;
     private TextView _values = null!;
     private ListView _deviceList = null!;
+    private Button _search = null!;
     private Button _disconnect = null!;
 
     private string LogPath => Path.Combine(FilesDir!.AbsolutePath, "obd.log");
@@ -69,7 +74,7 @@ public sealed partial class MainActivity : Activity
 
         // Without this permission not even the names of the devices are available.
         if (OperatingSystem.IsAndroidVersionAtLeast(31) && !HasPermission())
-            RequestPermissions([Manifest.Permission.BluetoothConnect], PermissionRequest);
+            RequestPermissions([Manifest.Permission.BluetoothConnect, Manifest.Permission.BluetoothScan], PermissionRequest);
     }
 
     // Also called when the user returns from the settings or has answered the question for the permission.
@@ -77,7 +82,8 @@ public sealed partial class MainActivity : Activity
     {
         base.OnResume();
 
-        if (_stop == null)
+        // The devices that were found stay in the list.
+        if ((_stop == null) && !_hasSearched)
             ShowDevices();
     }
 
@@ -93,6 +99,15 @@ public sealed partial class MainActivity : Activity
 
         if ((requestCode == SaveLogRequest) && (resultCode == Result.Ok) && (data?.Data is { } target))
             SaveLog(target);
+    }
+
+    public override void OnRequestPermissionsResult(int requestCode, string[] permissions, Permission[] grantResults)
+    {
+        base.OnRequestPermissionsResult(requestCode, permissions, grantResults);
+
+        // If the user has refused it, searching fails and shows the reason.
+        if (requestCode == SearchPermissionRequest)
+            Search();
     }
 
     private static bool HasPermission()
@@ -118,10 +133,50 @@ public sealed partial class MainActivity : Activity
             ShowError(exception);
         }
 
-        _deviceList.Adapter = new ArrayAdapter<string>(this, Android.Resource.Layout.SimpleListItem1, [.. _devices.Select(x => $"{x.Name}\n{x.Address}")]);
+        ShowList();
     }
 
-    private async void Connect(BluetoothConnection connection)
+    private void ShowList()
+        => _deviceList.Adapter = new ArrayAdapter<string>(this, Android.Resource.Layout.SimpleListItem1, [.. _devices.Select(x => x switch
+        {
+            BluetoothConnection classic => $"{classic.Name}\n{classic.Address}",
+            BleConnection ble => $"{ble.Name}\n{ble.Id} (Low Energy)",
+            _ => x.Name
+        })]);
+
+    // Android 11 and older only ask for one of these permissions, and only if it is needed.
+    private void StartSearch()
+    {
+        string[] permissions = OperatingSystem.IsAndroidVersionAtLeast(31)
+                                   ? [Manifest.Permission.BluetoothConnect, Manifest.Permission.BluetoothScan]
+                                   : [Manifest.Permission.AccessFineLocation, Manifest.Permission.AccessCoarseLocation];
+        if (permissions.All(x => CheckSelfPermission(x) == Permission.Granted))
+            Search();
+        else
+            RequestPermissions(permissions, SearchPermissionRequest);
+    }
+
+    private void Search()
+        => Run(async cancellationToken =>
+        {
+            _status.Text = "Searching for devices with Bluetooth Low Energy.";
+            IReadOnlyList<BleConnection> found = await BleConnection.FindDevicesAsync(SearchDuration, cancellationToken);
+
+            // The paired devices stay at the end of the list.
+            _devices = [.. found, .. _devices.OfType<BluetoothConnection>()];
+            _hasSearched = true;
+            _status.Text = found.Count == 0 ? "No devices with Bluetooth Low Energy were found." : "Select the adapter. The list can contain any other kind of device, too:";
+            ShowList();
+        });
+
+    private void Connect(ObdConnection connection)
+        => Run(async cancellationToken =>
+        {
+            _status.Text = $"Connecting to {connection.Name}. This can take a while.";
+            await ShowCar(connection, cancellationToken);
+        });
+
+    private async void Run(Func<CancellationToken, Task> action)
     {
         // The last connection has to be closed completely, because an adapter only accepts one at a time.
         if (_stop != null)
@@ -130,16 +185,16 @@ public sealed partial class MainActivity : Activity
         using CancellationTokenSource stop = new();
         _stop = stop;
         _deviceList.Enabled = false;
+        _search.Enabled = false;
         _disconnect.Enabled = true;
         _values.Text = "";
         try
         {
-            _status.Text = $"Connecting to {connection.Name}. This can take a while.";
-            await ShowCar(connection, stop.Token);
+            await action(stop.Token);
         }
         catch (System.OperationCanceledException)
         {
-            _status.Text = "Disconnected. Select the adapter to connect again:";
+            _status.Text = "Stopped. Select an adapter to connect to it:";
         }
         catch (Exception exception)
         {
@@ -150,12 +205,13 @@ public sealed partial class MainActivity : Activity
         {
             _stop = null;
             _deviceList.Enabled = true;
+            _search.Enabled = true;
             _disconnect.Enabled = false;
         }
     }
 
     // All of this runs on the main thread, but nothing blocks it.
-    private async Task ShowCar(BluetoothConnection connection, CancellationToken cancellationToken)
+    private async Task ShowCar(ObdConnection connection, CancellationToken cancellationToken)
     {
         await using ObdClient client = await ObdClient.ConnectAsync(connection, new ObdClientOptions { Logger = _logger }, cancellationToken);
 
@@ -239,7 +295,10 @@ public sealed partial class MainActivity : Activity
         _deviceList = new ListView(this);
         _deviceList.ItemClick += (_, e) => Connect(_devices[e.Position]);
 
-        _disconnect = new Button(this) { Text = "Disconnect", Enabled = false };
+        _search = new Button(this) { Text = "Search (Low Energy)" };
+        _search.Click += (_, _) => StartSearch();
+
+        _disconnect = new Button(this) { Text = "Stop", Enabled = false };
         _disconnect.Click += (_, _) => _stop?.Cancel();
 
         Button saveLog = new(this) { Text = "Save log" };
@@ -250,6 +309,7 @@ public sealed partial class MainActivity : Activity
         content.AddView(_status);
         content.AddView(_deviceList, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, 0, 1));
         content.AddView(_values, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, 0, 1));
+        content.AddView(_search);
         content.AddView(_disconnect);
         content.AddView(saveLog);
 

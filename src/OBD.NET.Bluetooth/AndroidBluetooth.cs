@@ -70,7 +70,10 @@ internal static class AndroidBluetooth
         }
     }
 
-    private static BluetoothAdapter? GetAdapter()
+    /// <summary>
+    /// Gets the Bluetooth of the device, or <see langword="null"/> if it has none. It can be turned off.
+    /// </summary>
+    internal static BluetoothAdapter? GetAdapter()
         => (Android.App.Application.Context.GetSystemService(Context.BluetoothService) as BluetoothManager)?.Adapter;
 
     private static SocketException CreateAccessDenied(Java.Lang.SecurityException exception)

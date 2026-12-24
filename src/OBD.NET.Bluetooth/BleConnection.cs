@@ -14,8 +14,15 @@ namespace OBD.NET.Bluetooth;
 /// </summary>
 /// <remarks>
 /// <para>
-/// This currently only works on Windows, and only if the app targets <c>net10.0-windows10.0.19041.0</c> or newer. Everything else throws a <see cref="PlatformNotSupportedException"/>.
-/// Packaged apps also need the capability <c>bluetooth</c>.
+/// This currently works on Windows and Android. Everything else throws a <see cref="PlatformNotSupportedException"/>.
+/// </para>
+/// <para>
+/// Windows: the app has to target <c>net10.0-windows10.0.19041.0</c> or newer. Packaged apps also need the capability <c>bluetooth</c>.
+/// </para>
+/// <para>
+/// Android: since version 12, the app needs the permissions <c>BLUETOOTH_SCAN</c> and <c>BLUETOOTH_CONNECT</c> and has to ask the user for them.
+/// Older versions need <c>BLUETOOTH</c>, <c>BLUETOOTH_ADMIN</c> and <c>ACCESS_FINE_LOCATION</c>. The app has to ask for the last one, and the location has to be turned on in the settings.
+/// If something of this is missing, the error is <see cref="SocketError.AccessDenied"/>.
 /// </para>
 /// <para>
 /// Most adapters don't have to be paired. If one does, connecting fails with a <see cref="SocketException"/> with the error <see cref="SocketError.AccessDenied"/>. Pair it in the settings of the system then.
@@ -45,7 +52,7 @@ public sealed class BleConnection : ObdConnection
     #region Properties & Fields
 
     /// <summary>
-    /// Gets the id of the adapter. On Windows, this is its Bluetooth address, for example <c>00:04:3E:12:34:56</c>. An app can store it to find the adapter again, but it can't be used on another kind of system.
+    /// Gets the id of the adapter. On Windows and Android, this is its Bluetooth address, for example <c>00:04:3E:12:34:56</c>. An app can store it to find the adapter again, but it can't be used on another kind of system.
     /// </summary>
     public string Id { get; }
 
@@ -121,6 +128,10 @@ public sealed class BleConnection : ObdConnection
         BleScan scan = new();
         await WindowsBle.ScanAsync(scan, duration, cancellationToken).ConfigureAwait(false);
         return scan.GetConnections();
+#elif ANDROID
+        BleScan scan = new();
+        await AndroidBle.ScanAsync(scan, duration, cancellationToken).ConfigureAwait(false);
+        return scan.GetConnections();
 #else
         await Task.CompletedTask.ConfigureAwait(false);
         throw CreateNotSupported();
@@ -138,16 +149,18 @@ public sealed class BleConnection : ObdConnection
     {
 #if WINDOWS
         return WindowsBle.ConnectAsync(Id, cancellationToken);
+#elif ANDROID
+        return AndroidBle.ConnectAsync(Id, cancellationToken);
 #else
         throw CreateNotSupported();
 #endif
     }
 
-#if !WINDOWS
+#if !WINDOWS && !ANDROID
     private static PlatformNotSupportedException CreateNotSupported()
         => new(OperatingSystem.IsWindows()
                    ? "To use Bluetooth Low Energy on Windows, the app has to target net10.0-windows10.0.19041.0 or newer."
-                   : "Bluetooth Low Energy is currently only supported on Windows.");
+                   : "Bluetooth Low Energy is currently only supported on Windows and Android.");
 #endif
 
     #endregion

@@ -81,7 +81,7 @@ public class BleConnectionTests
     public async Task Tells_what_is_needed_to_use_it()
     {
         BleConnection connection = new(Address);
-        string expected = OperatingSystem.IsWindows() ? "net10.0-windows10.0.19041.0" : "only supported on Windows";
+        string expected = OperatingSystem.IsWindows() ? "net10.0-windows10.0.19041.0" : "only supported on Windows and Android";
 
         Assert.Contains(expected, Assert.ThrowsExactly<PlatformNotSupportedException>(() => ObdClient.Connect(connection)).Message);
         Assert.Contains(expected, (await Assert.ThrowsExactlyAsync<PlatformNotSupportedException>(() => ObdClient.ConnectAsync(connection))).Message);

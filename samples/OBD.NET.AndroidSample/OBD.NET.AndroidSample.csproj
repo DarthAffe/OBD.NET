@@ -11,6 +11,9 @@
     <ApplicationVersion>1</ApplicationVersion>
     <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
     <SupportedOSPlatformVersion>24</SupportedOSPlatformVersion>
+
+    <!-- Allows to use Bluetooth Low Energy, which is experimental. -->
+    <NoWarn>$(NoWarn);OBDNET001</NoWarn>
   </PropertyGroup>
 
   <!-- Without the Android workload this is an empty library, so that the rest of the solution still builds. -->

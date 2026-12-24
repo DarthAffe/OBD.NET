@@ -1,13 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-  <!-- Android 12 and newer: the app also has to ask the user for this one while it is running. -->
+  <!-- Android 12 and newer: the app also has to ask the user for these while it is running. Searching is only needed for Bluetooth Low Energy. -->
   <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+  <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
 
   <!-- Android 11 and older. -->
   <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
 
+  <!-- Android 11 and older, only for Bluetooth Low Energy. The app has to ask the user for the location, because searching could tell where the user is. -->
+  <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+  <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" android:maxSdkVersion="30" />
+  <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" />
+
   <uses-feature android:name="android.hardware.bluetooth" android:required="true" />
+  <uses-feature android:name="android.hardware.location" android:required="false" />
+  <uses-feature android:name="android.hardware.location.gps" android:required="false" />
 
   <application android:label="OBD.NET sample" android:allowBackup="false" />
 
