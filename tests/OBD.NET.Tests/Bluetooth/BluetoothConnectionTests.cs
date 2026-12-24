@@ -67,7 +67,9 @@ public class BluetoothConnectionTests
     public void Shows_the_name_if_there_is_one(string? name, string expected)
         => Assert.AreEqual(expected, new BluetoothConnection(Address, name).Name);
 
+    // .NET refuses this kind of address on other systems.
     [TestMethod]
+    [OSCondition(OperatingSystems.Windows)]
     public void Describes_the_serial_port_service_like_Windows_expects_it()
     {
         SocketAddress address = new RfcommEndPoint(AddressValue).Serialize();
