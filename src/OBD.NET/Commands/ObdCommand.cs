@@ -115,7 +115,7 @@ public abstract class ObdCommand : IObdDecoder<object?>
 /// <example>
 /// <code>
 /// // The number, the formula and the address are only an example.
-/// public static readonly ObdCommand&lt;Temperature&gt; TransmissionTemperature = new(0x22, [0x19, 0x40], "Transmission temperature", 1, d => Temperature.FromDegreesCelsius(d[0] - 40), new EcuAddress(0x7E1));
+/// public static readonly ObdCommand&lt;Temperature&gt; TransmissionTemperature = new(0x22, [0x19, 0x40], "Transmission temperature", 1, d => Temperature.FromCelsius(d[0] - 40), new EcuAddress(0x7E1));
 /// </code>
 /// </example>
 public sealed class ObdCommand<T> : ObdCommand, IObdDecoder<T>
