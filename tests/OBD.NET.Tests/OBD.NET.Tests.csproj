@@ -12,6 +12,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\OBD.NET\OBD.NET.csproj" />
     <ProjectReference Include="..\..\src\OBD.NET.Serial\OBD.NET.Serial.csproj" />
+    <ProjectReference Include="..\..\src\OBD.NET.Tcp\OBD.NET.Tcp.csproj" />
   </ItemGroup>
 
 </Project>

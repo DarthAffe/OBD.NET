@@ -4,13 +4,16 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Ports;
 using System.Linq;
+using System.Net.Sockets;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using OBD.NET;
 using OBD.NET.Commands;
+using OBD.NET.Connections;
 using OBD.NET.ConsoleSample;
 using OBD.NET.Serial;
+using OBD.NET.Tcp;
 using OBD.NET.Units;
 using OBD.NET.Values;
 
@@ -21,6 +24,7 @@ using OBD.NET.Values;
 Console.OutputEncoding = Encoding.UTF8;
 
 string? portName = null;
+string? wifiAddress = null;
 string? logFile = null;
 int baudRate = 38400;
 List<string> commands = [];
@@ -30,6 +34,8 @@ for (int i = 0; i < args.Length; i++)
         logFile = args[++i];
     else if ((args[i] == "--send") && (i + 1 < args.Length))
         commands.Add(args[++i]);
+    else if ((args[i] == "--wifi") && (i + 1 < args.Length))
+        wifiAddress = args[++i];
     else if ((args[i] == "--baud") && (i + 1 < args.Length) && int.TryParse(args[i + 1], out baudRate) && (baudRate > 0))
         i++;
     else if ((portName == null) && !args[i].StartsWith('-'))
@@ -38,7 +44,12 @@ for (int i = 0; i < args.Length; i++)
         return ShowUsage();
 }
 
-if (portName == null)
+ObdConnection connection;
+if ((portName != null) && (wifiAddress == null))
+    connection = new SerialConnection(portName, baudRate);
+else if ((portName == null) && (wifiAddress != null))
+    connection = new TcpConnection(wifiAddress);
+else
     return ShowUsage();
 
 using CancellationTokenSource stop = new();
@@ -53,8 +64,8 @@ try
 {
     using FileLogger? logger = logFile == null ? null : new FileLogger(logFile);
 
-    Console.WriteLine($"Connecting to {portName}. This can take a while. Press Ctrl+C to stop.");
-    await using ObdClient client = await ObdClient.ConnectAsync(new SerialConnection(portName, baudRate), new ObdClientOptions { Logger = logger, AllowUnrestrictedCommands = commands.Count > 0 }, stop.Token);
+    Console.WriteLine($"Connecting to {connection.Name}. This can take a while. Press Ctrl+C to stop.");
+    await using ObdClient client = await ObdClient.ConnectAsync(connection, new ObdClientOptions { Logger = logger, AllowUnrestrictedCommands = commands.Count > 0 }, stop.Token);
     Console.WriteLine($"Connected. The protocol is {client.Protocol}.");
     if (commands.Count > 0)
     {
@@ -81,7 +92,7 @@ catch (OperationCanceledException)
     Console.WriteLine("Stopped.");
     return 0;
 }
-catch (Exception exception) when (exception is ObdException or IOException or UnauthorizedAccessException or ArgumentException)
+catch (Exception exception) when (exception is ObdException or IOException or SocketException or UnauthorizedAccessException or ArgumentException)
 {
     Console.WriteLine();
     Console.WriteLine($"Failed: {exception.Message}");
@@ -91,6 +102,8 @@ catch (Exception exception) when (exception is ObdException or IOException or Un
 static int ShowUsage()
 {
     Console.WriteLine("Usage: OBD.NET.ConsoleSample <port> [--baud <speed>] [--log <file>] [--send <command>]...");
+    Console.WriteLine("       OBD.NET.ConsoleSample --wifi <address> [--log <file>] [--send <command>]...");
+    Console.WriteLine("  --wifi   Uses a WiFi adapter. Its address usually is 192.168.0.10.");
     Console.WriteLine("  --send   Sends a raw command, for example ATRV or 0105, without any protection. Can be used several times.");
     Console.WriteLine();
 
