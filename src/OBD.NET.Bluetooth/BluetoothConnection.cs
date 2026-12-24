@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using OBD.NET.Connections;
 
@@ -12,7 +11,7 @@ namespace OBD.NET.Bluetooth;
 /// </summary>
 /// <remarks>
 /// <para>
-/// This works on Windows, Linux and Android. Other systems throw a <see cref="PlatformNotSupportedException"/>. Adapters that only support Bluetooth Low Energy can't be used.
+/// This works on Windows, Linux and Android. Other systems throw a <see cref="PlatformNotSupportedException"/>. Adapters that only support Bluetooth Low Energy need a <see cref="BleConnection"/>.
 /// </para>
 /// <para>
 /// The adapter has to be paired in the settings of the system first. On Windows and Android, <see cref="GetPairedDevices"/> lists the ones that are. On Linux, the command <c>bluetoothctl devices</c> shows their addresses.
@@ -35,12 +34,6 @@ namespace OBD.NET.Bluetooth;
 /// </example>
 public sealed class BluetoothConnection : ObdConnection
 {
-    #region Constants
-
-    private const int AddressLength = 6;
-
-    #endregion
-
     #region Properties & Fields
 
     /// <summary>
@@ -76,13 +69,11 @@ public sealed class BluetoothConnection : ObdConnection
     public BluetoothConnection(string address, string? name = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(address);
-        if (!PhysicalAddress.TryParse(address, out PhysicalAddress? parsed) || (parsed.GetAddressBytes() is not { Length: AddressLength } bytes))
+        if (!BluetoothAddress.TryParse(address, out ulong value))
             throw new ArgumentException($"'{address}' is not a Bluetooth address. It has to look like 00:04:3E:12:34:56.", nameof(address));
 
-        foreach (byte part in bytes)
-            this.AddressValue = (this.AddressValue << 8) | part;
-
-        this.Address = BitConverter.ToString(bytes).Replace('-', ':');
+        this.AddressValue = value;
+        this.Address = BluetoothAddress.Format(value);
         this.Name = string.IsNullOrWhiteSpace(name) ? this.Address : name;
     }
 

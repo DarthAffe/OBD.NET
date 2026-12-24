@@ -3,7 +3,11 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
+    <!-- Bluetooth Low Energy needs this on Windows. Everything else also works without it. -->
+    <TargetFramework Condition="$([MSBuild]::IsOSPlatform('Windows'))">net10.0-windows10.0.19041.0</TargetFramework>
     <IsPackable>false</IsPackable>
+    <!-- Bluetooth Low Energy is experimental. -->
+    <NoWarn>$(NoWarn);OBDNET001</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>

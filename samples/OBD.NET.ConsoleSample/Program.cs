@@ -27,6 +27,7 @@ Console.OutputEncoding = Encoding.UTF8;
 string? portName = null;
 string? wifiAddress = null;
 string? bluetoothAddress = null;
+string? bleName = null;
 string? logFile = null;
 int baudRate = 38400;
 List<string> commands = [];
@@ -40,6 +41,8 @@ for (int i = 0; i < args.Length; i++)
         wifiAddress = args[++i];
     else if ((args[i] == "--bluetooth") && (i + 1 < args.Length))
         bluetoothAddress = args[++i];
+    else if ((args[i] == "--ble") && (i + 1 < args.Length))
+        bleName = args[++i];
     else if ((args[i] == "--baud") && (i + 1 < args.Length) && int.TryParse(args[i + 1], out baudRate) && (baudRate > 0))
         i++;
     else if ((portName == null) && !args[i].StartsWith('-'))
@@ -48,17 +51,29 @@ for (int i = 0; i < args.Length; i++)
         return ShowUsage();
 }
 
-ObdConnection connection;
+// Only one of them can be used.
+if (new[] { portName, wifiAddress, bluetoothAddress, bleName }.Count(x => x != null) != 1)
+    return ShowUsage();
+
+ObdConnection? connection;
 try
 {
-    if ((portName != null) && (wifiAddress == null) && (bluetoothAddress == null))
+    if (portName != null)
         connection = new SerialConnection(portName, baudRate);
-    else if ((portName == null) && (wifiAddress != null) && (bluetoothAddress == null))
+    else if (wifiAddress != null)
         connection = new TcpConnection(wifiAddress);
-    else if ((portName == null) && (wifiAddress == null) && (bluetoothAddress != null))
+    else if (bluetoothAddress != null)
         connection = new BluetoothConnection(bluetoothAddress);
     else
-        return ShowUsage();
+        connection = await FindBleDevice(bleName!);
+
+    if (connection == null)
+        return 1;
+}
+catch (Exception exception) when (exception is SocketException or PlatformNotSupportedException)
+{
+    Console.WriteLine(exception.Message);
+    return 1;
 }
 catch (ArgumentException exception)
 {
@@ -118,8 +133,10 @@ static int ShowUsage()
     Console.WriteLine("Usage: OBD.NET.ConsoleSample <port> [--baud <speed>] [--log <file>] [--send <command>]...");
     Console.WriteLine("       OBD.NET.ConsoleSample --wifi <address> [--log <file>] [--send <command>]...");
     Console.WriteLine("       OBD.NET.ConsoleSample --bluetooth <address> [--log <file>] [--send <command>]...");
+    Console.WriteLine("       OBD.NET.ConsoleSample --ble <name or address> [--log <file>] [--send <command>]...");
     Console.WriteLine("  --wifi       Uses a WiFi adapter. Its address usually is 192.168.0.10.");
     Console.WriteLine("  --bluetooth  Uses a paired Bluetooth adapter without a serial port. Only on Windows and Linux.");
+    Console.WriteLine("  --ble        Uses an adapter with Bluetooth Low Energy. A part of its name is enough. Only on Windows, and experimental.");
     Console.WriteLine("  --send       Sends a raw command, for example ATRV or 0105, without any protection. Can be used several times.");
     Console.WriteLine();
 
@@ -139,6 +156,22 @@ static int ShowUsage()
     }
 
     return 1;
+}
+
+// Shows what is there if nothing fits.
+static async Task<BleConnection?> FindBleDevice(string name)
+{
+    Console.WriteLine("Searching for Bluetooth devices.");
+    IReadOnlyList<BleConnection> devices = await BleConnection.FindDevicesAsync(TimeSpan.FromSeconds(5));
+    BleConnection? found = devices.FirstOrDefault(x => x.Name.Contains(name, StringComparison.OrdinalIgnoreCase) || x.Id.Equals(name, StringComparison.OrdinalIgnoreCase));
+    if (found != null)
+        return found;
+
+    Console.WriteLine(devices.Count == 0 ? "No devices were found." : $"'{name}' was not found. These devices are nearby:");
+    foreach (BleConnection device in devices)
+        Console.WriteLine($"  {device.Id}  {device.Name}");
+
+    return null;
 }
 
 // Nothing checks what these commands do, so the client has to be created with AllowUnrestrictedCommands.
