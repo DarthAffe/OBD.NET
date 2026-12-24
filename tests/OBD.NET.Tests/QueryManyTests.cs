@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using OBD.NET.Commands;
 using OBD.NET.Tests.Simulation;
@@ -87,6 +88,7 @@ public class QueryManyTests
                 ecu.Values[pid.Id] = data;
             }
 
+            ecu.OnlyAnswersAll = random.Next(3) == 0;
             ecu.AnswerCombined = ids =>
             {
                 random.Shuffle(ids);
@@ -284,12 +286,95 @@ public class QueryManyTests
         for (int i = 0; i < 4; i++)
             Assert.AreEqual(0x7E9U, client.QueryMany([Pids.EngineSpeed, Pids.VehicleSpeed], new EcuAddress(0x7E1)).Get(Pids.VehicleSpeed).Ecu);
 
-        Assert.AreEqual("ATSH7E1 010C0D 010C 010D 010C0D 010C 010D 010C0D 010C1 010D1 010C1 010D1", string.Join(' ', adapter.Commands.Skip(count)));
+        Assert.AreEqual("ATSH7E1 010C0D ATSH7DF 010C0D ATSH7E1 010C 010D 010C0D 010C 010D 010C0D 010C1 010D1 010C1 010D1", string.Join(' ', adapter.Commands.Skip(count)));
 
         count = adapter.Commands.Count;
         client.QueryMany([Pids.EngineSpeed, Pids.VehicleSpeed], new EcuAddress(0x7E0));
         client.QueryMany([Pids.EngineSpeed, Pids.VehicleSpeed]);
         Assert.AreEqual("ATSH7E0 010C0D ATSH7DF 010C0D", string.Join(' ', adapter.Commands.Skip(count)));
+    }
+
+    [TestMethod]
+    [DataRow("6", 0x7E1U, 0x7E8U, 0x7E9U, "ATSH7E1", "ATSH7DF", false, false)]
+    [DataRow("6", 0x7E1U, 0x7E8U, 0x7E9U, "ATSH7E1", "ATSH7DF", true, true)]
+    [DataRow("7", 0x18DA18F1U, 0x18DAF110U, 0x18DAF118U, "ATSHDA18F1", "ATSHDB33F1", false, true)]
+    [Timeout(Timeout, CooperativeCancellation = false)]
+    public async Task Asks_all_if_the_ecu_only_answers_this(string protocol, uint request, uint engine, uint gearbox, string select, string reset, bool isRejected, bool isAsync)
+    {
+        SimulatedEcu ecu = CreateEcu(gearbox, 0x0C, 0x0D);
+        ecu.OnlyAnswersAll = true;
+        SimulatedAdapter adapter = CreateAdapter(CreateEcu(engine, 0x0C, 0x0D), ecu);
+        adapter.Protocol = protocol;
+        if (isRejected)
+            adapter.RespondTo(select[4..], "010C0D", $"{gearbox:X}037F0111");
+
+        TestLogger logger = new(LogLevel.Information);
+        using ObdClient client = ObdClient.Connect(adapter, new ObdClientOptions { Logger = logger });
+        int count = adapter.Commands.Count;
+
+        for (int i = 0; i < 5; i++)
+        {
+            ObdReadings readings = await QueryMany(client, [Pids.EngineSpeed, Pids.VehicleSpeed], new EcuAddress(request), isAsync);
+            foreach (Pid pid in readings.Pids)
+                AssertEqual(new Reading<object?>(((IObdDecoder<object?>)pid).Decode(ecu.Values[pid.Id], default), gearbox), readings.Get(pid));
+        }
+
+        // A single missing answer could be a coincidence, so it tries several times.
+        Assert.AreEqual($"{select} 010C0D {reset} 010C0D {select} 010C0D {reset} 010C0D {select} 010C0D {reset} 010C0D2 010C0D2 010C0D2", string.Join(' ', adapter.Commands.Skip(count)));
+        Assert.HasCount(1, logger.Entries.Where(x => x.Message.Contains($"{gearbox:X} only answers", StringComparison.Ordinal)));
+
+        // Others are not affected.
+        count = adapter.Commands.Count;
+        Assert.AreEqual(engine, (await QueryMany(client, [Pids.EngineSpeed], new EcuAddress(engine <= 0x7FF ? engine - 8 : 0x18DA10F1), isAsync)).Get(Pids.EngineSpeed).Ecu);
+        Assert.HasCount(2, adapter.Commands.Skip(count));
+
+        // The ECU doesn't answer at all, but the other one does.
+        ecu.IsSilent = true;
+        Assert.IsFalse((await QueryMany(client, [Pids.EngineSpeed, Pids.VehicleSpeed], new EcuAddress(request), isAsync)).TryGet(Pids.EngineSpeed, out _));
+        ecu.IsSilent = false;
+        Assert.AreEqual(gearbox, (await QueryMany(client, [Pids.EngineSpeed], new EcuAddress(request), isAsync)).Get(Pids.EngineSpeed).Ecu);
+    }
+
+    [TestMethod]
+    [Timeout(Timeout, CooperativeCancellation = false)]
+    public void Continues_to_ask_a_single_ecu_after_missing_answers()
+    {
+        SimulatedEcu ecu = CreateEcu(0x7E9, 0x0C, 0x0D);
+        SimulatedAdapter adapter = CreateAdapter(CreateEcu(0x7E8, 0x0C, 0x0D), ecu);
+        using ObdClient client = ObdClient.Connect(adapter);
+        EcuAddress gearbox = new(0x7E1);
+        int count = adapter.Commands.Count;
+
+        // Only the first two requests get lost.
+        ecu.OnlyAnswersAll = true;
+        for (int i = 0; i < 2; i++)
+            Assert.AreEqual(0x7E9U, client.QueryMany([Pids.EngineSpeed, Pids.VehicleSpeed], gearbox).Get(Pids.EngineSpeed).Ecu);
+
+        ecu.OnlyAnswersAll = false;
+        Assert.AreEqual(0x7E9U, client.QueryMany([Pids.EngineSpeed, Pids.VehicleSpeed], gearbox).Get(Pids.EngineSpeed).Ecu);
+        Assert.AreEqual("ATSH7E1 010C0D ATSH7DF 010C0D ATSH7E1 010C0D ATSH7DF 010C0D ATSH7E1 010C0D", string.Join(' ', adapter.Commands.Skip(count)));
+
+        // Once it has answered directly, there is no reason to ask everyone.
+        count = adapter.Commands.Count;
+        ecu.IsSilent = true;
+        for (int i = 0; i < 4; i++)
+            Assert.IsFalse(client.QueryMany([Pids.EngineSpeed, Pids.VehicleSpeed], gearbox).TryGet(Pids.EngineSpeed, out _));
+
+        Assert.DoesNotContain("ATSH7DF", adapter.Commands.Skip(count));
+    }
+
+    [TestMethod]
+    [Timeout(Timeout, CooperativeCancellation = false)]
+    public void Reports_problems_when_asking_all_instead_of_the_ecu()
+    {
+        SimulatedEcu ecu = CreateEcu(0x7E9, 0x0C, 0x0D);
+        ecu.OnlyAnswersAll = true;
+        SimulatedAdapter adapter = CreateAdapter(CreateEcu(0x7E8, 0x0C, 0x0D), ecu);
+        using ObdClient client = ObdClient.Connect(adapter);
+
+        adapter.RespondOnce("010C0D", "CAN ERROR");
+        Assert.AreEqual(ObdError.BusError, Assert.ThrowsExactly<ObdException>(() => client.QueryMany([Pids.EngineSpeed, Pids.VehicleSpeed], new EcuAddress(0x7E1))).Error);
+        Assert.AreEqual(0x7E9U, client.QueryMany([Pids.EngineSpeed, Pids.VehicleSpeed], new EcuAddress(0x7E1)).Get(Pids.EngineSpeed).Ecu);
     }
 
     [TestMethod]

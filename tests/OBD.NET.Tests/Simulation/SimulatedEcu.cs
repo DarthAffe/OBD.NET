@@ -33,6 +33,11 @@ internal sealed class SimulatedEcu(uint id)
     /// </summary>
     public bool IsSilent { get; set; }
 
+    /// <summary>
+    /// Gets or sets a value indicating whether the ECU ignores requests that are only sent to it.
+    /// </summary>
+    public bool OnlyAnswersAll { get; set; }
+
     #endregion
 
     #region Methods
@@ -41,7 +46,7 @@ internal sealed class SimulatedEcu(uint id)
     /// Checks if a request is for this ECU.
     /// </summary>
     /// <param name="header">The header as it is given to the adapter, or <c>null</c> if the request is for all ECUs.</param>
-    public bool IsAddressedBy(string? header) => (header == null) || (header == (id <= 0x7FF ? $"{id - 8:X3}" : $"DA{id & 0xFF:X2}F1"));
+    public bool IsAddressedBy(string? header) => (header == null) || (!OnlyAnswersAll && (header == (id <= 0x7FF ? $"{id - 8:X3}" : $"DA{id & 0xFF:X2}F1")));
 
     /// <summary>
     /// Returns the lines the adapter shows for the answer to a request.

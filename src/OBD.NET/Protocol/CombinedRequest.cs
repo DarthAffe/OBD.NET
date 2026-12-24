@@ -37,13 +37,12 @@ internal sealed class CombinedRequest
     /// Creates a request.
     /// </summary>
     /// <param name="lengths">The numbers of the PIDs, and how many data bytes each of them has. Without the exact length, nobody knows where the next one starts.</param>
-    /// <param name="target">The ECU to ask, or <c>null</c> for all of them.</param>
-    public CombinedRequest(IReadOnlyDictionary<byte, int> lengths, EcuAddress? target = null)
+    public CombinedRequest(IReadOnlyDictionary<byte, int> lengths)
     {
         byte[] ids = [.. lengths.Keys.Order()];
 
         this._lengths = lengths;
-        this.Command = new ObdCommand<object?>(Pid.LiveDataService, ids, $"PIDs {Convert.ToHexString(ids)}", null, _ => null, target);
+        this.Command = new ObdCommand<object?>(Pid.LiveDataService, ids, $"PIDs {Convert.ToHexString(ids)}", null, _ => null);
     }
 
     #endregion

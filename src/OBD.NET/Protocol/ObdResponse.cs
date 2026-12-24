@@ -126,6 +126,34 @@ internal sealed class ObdResponse(IReadOnlyList<EcuMessage> messages, ObdError? 
     public static bool IsPidAnswer(ReadOnlySpan<byte> message, ObdCommand command)
         => (message.Length >= 2) && (message[0] == command.Service + PositiveResponseOffset) && command.Parameters.Contains(message[1]);
 
+    /// <summary>
+    /// Checks if there is at least one message with the value of a requested PID.
+    /// </summary>
+    /// <param name="command">The request.</param>
+    /// <returns><c>true</c> if there is one.</returns>
+    public bool HasPidAnswer(ObdCommand command)
+    {
+        foreach (EcuMessage message in Messages)
+            if (IsPidAnswer(message.Data.Span, command))
+                return true;
+
+        return false;
+    }
+
+    /// <summary>
+    /// Checks if nobody has answered, or only to reject the request.
+    /// </summary>
+    /// <param name="service">The requested service.</param>
+    /// <returns><c>false</c> if there is an answer or another problem.</returns>
+    public bool IsUnanswered(byte service)
+    {
+        foreach (EcuMessage message in Messages)
+            if (!IsRejection(message.Data.Span, service))
+                return false;
+
+        return Error is null or ObdError.NoData;
+    }
+
     private static bool IsRejection(ReadOnlySpan<byte> data, byte service) => (data.Length >= 3) && (data[0] == NegativeResponse) && (data[1] == service);
 
     private static bool HasAnswer(IReadOnlyList<EcuMessage> answers, uint ecu)

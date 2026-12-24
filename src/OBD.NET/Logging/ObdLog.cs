@@ -77,6 +77,9 @@ internal static partial class ObdLog
     [LoggerMessage(24, LogLevel.Debug, "The answer to '{Name}' contains no usable value for {Count} of the PIDs. Asking for them separately.")]
     public static partial void CombinedAnswerIncomplete(ILogger logger, string name, int count);
 
+    [LoggerMessage(25, LogLevel.Information, "The ECU {Ecu:X} only answers requests to all ECUs. From now on its standard values are read this way.")]
+    public static partial void OnlyAnswersAll(ILogger logger, uint ecu);
+
     #endregion
 
     #region Methods - Trouble codes

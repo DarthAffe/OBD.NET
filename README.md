@@ -110,6 +110,8 @@ EcuAddress engine = new(0x7E0);                                                 
 ObdReadings readings = client.QueryMany([Pids.EngineSpeed, Pids.VehicleSpeed], engine);
 ```
 
+Some ECUs only answer standard requests to all ECUs. The library notices this and asks everyone instead, so you still get the values, but not faster.
+
 ## Live values
 `MonitorAsync` reads values again and again:
 

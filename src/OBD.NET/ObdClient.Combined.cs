@@ -12,6 +12,12 @@ namespace OBD.NET;
 
 public sealed partial class ObdClient
 {
+    #region Constants
+
+    private static readonly ObdResponse NoAnswer = new([], ObdError.NoData, 0, default);
+
+    #endregion
+
     #region Methods - Several PIDs
 
     /// <summary>
@@ -50,6 +56,9 @@ public sealed partial class ObdClient
     /// </para>
     /// <para>
     /// Only PIDs that are part of the list of this ECU have a value. It is read together with the lists of the other ECUs, so ECUs that are not part of the OBD standard have none.
+    /// </para>
+    /// <para>
+    /// Some ECUs only answer standard requests if they are sent to all ECUs. If this is the case, all of them are asked and only the answer of this one is used, which isn't faster than asking for the values of all ECUs.
     /// </para>
     /// </remarks>
     /// <param name="pids">The PIDs. There can be more than six. The <see cref="ObdCommand.Length"/> of own ones has to be exact, or <c>null</c> to read them separately.</param>
@@ -96,13 +105,13 @@ public sealed partial class ObdClient
             {
                 Pid[] groupPids = [.. group.Select(x => requested.First(y => y.Id == x.Key))];
                 if (groupPids.Length > 1)
-                    await ReadCombinedAsync(new CombinedRequest(new Dictionary<byte, int>(group), target), groupPids, support, answers, isAsync, cancellationToken).ConfigureAwait(false);
+                    await ReadCombinedAsync(new CombinedRequest(new Dictionary<byte, int>(group)), groupPids, target, support, answers, isAsync, cancellationToken).ConfigureAwait(false);
                 else
                     separate.Add(groupPids[0]);
             }
 
             foreach (Pid pid in separate)
-                await ReadSeparatelyAsync(pid, target, answers, isAsync, cancellationToken).ConfigureAwait(false);
+                await ReadSeparatelyAsync(pid, target, support, answers, isAsync, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -136,9 +145,9 @@ public sealed partial class ObdClient
         return lengths[0];
     }
 
-    private async ValueTask ReadCombinedAsync(CombinedRequest request, Pid[] pids, PidSupport support, Dictionary<byte, EcuMessage> answers, bool isAsync, CancellationToken cancellationToken)
+    private async ValueTask ReadCombinedAsync(CombinedRequest request, Pid[] pids, EcuAddress? target, PidSupport support, Dictionary<byte, EcuMessage> answers, bool isAsync, CancellationToken cancellationToken)
     {
-        ObdResponse response = await ExecuteAsync(request.Command, isAsync, cancellationToken).ConfigureAwait(false);
+        ObdResponse response = await ExecuteAsync(request.Command, target, support, isAsync, cancellationToken).ConfigureAwait(false);
 
         // Asking separately only helps if the reason could be that the car or the adapter doesn't support this.
         if (response.Error is not (null or ObdError.NoData or ObdError.DataError or ObdError.BufferFull or ObdError.UnknownCommand or ObdError.UnexpectedResponse))
@@ -157,25 +166,56 @@ public sealed partial class ObdClient
 
         ObdLog.CombinedAnswerIncomplete(_logger, request.Command.Name, missing.Length);
         foreach (Pid pid in missing)
-            if (await ReadSeparatelyAsync(pid, request.Command.Target, answers, isAsync, cancellationToken).ConfigureAwait(false))
+            if (await ReadSeparatelyAsync(pid, target, support, answers, isAsync, cancellationToken).ConfigureAwait(false))
                 support.AddCombineFailure(pid.Id);
             else if (response.Error == ObdError.NoData)
                 return; // The car doesn't answer at all, so there is no point in waiting for each of the others.
     }
 
-    private async ValueTask<bool> ReadSeparatelyAsync(Pid pid, EcuAddress? target, Dictionary<byte, EcuMessage> answers, bool isAsync, CancellationToken cancellationToken)
+    private async ValueTask<bool> ReadSeparatelyAsync(Pid pid, EcuAddress? target, PidSupport support, Dictionary<byte, EcuMessage> answers, bool isAsync, CancellationToken cancellationToken)
     {
-        ObdCommand command = target == null ? pid : new ObdCommand<object?>(pid.Service, pid.Parameters, pid.Name, null, _ => null, target);
-        ObdResponse response = await ExecuteAsync(command, isAsync, cancellationToken).ConfigureAwait(false);
+        ObdResponse response = await ExecuteAsync(pid, target, support, isAsync, cancellationToken).ConfigureAwait(false);
         try
         {
-            answers[pid.Id] = GetMainAnswer(GetAnswers(response, command));
+            answers[pid.Id] = GetMainAnswer(GetAnswers(response, pid));
             return true;
         }
         catch (ObdException exception) when (IsNotAvailable(exception))
         {
             return false;
         }
+    }
+
+    // ECUs only have to answer standard requests that are sent to all of them. As long as the selected one has never answered directly, everyone is asked too.
+    private async ValueTask<ObdResponse> ExecuteAsync(ObdCommand command, EcuAddress? target, PidSupport support, bool isAsync, CancellationToken cancellationToken)
+    {
+        if (target == null)
+            return await ExecuteAsync(command, isAsync, cancellationToken).ConfigureAwait(false);
+
+        ObdResponse response = NoAnswer;
+        if (!support.OnlyAnswersAll)
+        {
+            ObdCommand<object?> direct = new(command.Service, command.Parameters, command.Name, null, _ => null, target);
+            response = await ExecuteAsync(direct, isAsync, cancellationToken).ConfigureAwait(false);
+            if (response.HasPidAnswer(command))
+                support.AddDirectSuccess();
+
+            if (support.AnswersDirectly || !response.IsUnanswered(command.Service))
+                return response;
+        }
+
+        ObdResponse common = (await ExecuteAsync(command, isAsync, cancellationToken).ConfigureAwait(false)).KeepOnly(target.ResponseId);
+        if (common.IsUnanswered(command.Service))
+            return response;
+
+        if (!support.OnlyAnswersAll && common.HasPidAnswer(command))
+        {
+            support.AddDirectFailure();
+            if (support.OnlyAnswersAll)
+                ObdLog.OnlyAnswersAll(_logger, target.ResponseId);
+        }
+
+        return common;
     }
 
     #endregion
