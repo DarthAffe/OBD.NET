@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using OBD.NET.Commands;
+using OBD.NET.Simulation;
 using OBD.NET.Tests.Simulation;
 
 namespace OBD.NET.Tests;

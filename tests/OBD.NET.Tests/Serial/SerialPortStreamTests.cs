@@ -7,7 +7,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using OBD.NET.Commands;
 using OBD.NET.Connections;
 using OBD.NET.Serial;
-using OBD.NET.Tests.Simulation;
+using OBD.NET.Simulation;
 
 namespace OBD.NET.Tests.Serial;
 

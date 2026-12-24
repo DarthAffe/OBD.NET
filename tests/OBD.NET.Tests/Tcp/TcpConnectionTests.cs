@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using OBD.NET.Commands;
 using OBD.NET.Connections;
+using OBD.NET.Simulation;
 using OBD.NET.Tcp;
 using OBD.NET.Tests.Simulation;
 

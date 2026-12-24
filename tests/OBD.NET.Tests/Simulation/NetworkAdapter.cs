@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Threading;
 using OBD.NET.Connections;
+using OBD.NET.Simulation;
 
 namespace OBD.NET.Tests.Simulation;
 

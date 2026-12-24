@@ -20,6 +20,7 @@
     <ProjectReference Include="..\..\src\OBD.NET\OBD.NET.csproj" />
     <ProjectReference Include="..\..\src\OBD.NET.Bluetooth\OBD.NET.Bluetooth.csproj" />
     <ProjectReference Include="..\..\src\OBD.NET.Serial\OBD.NET.Serial.csproj" />
+    <ProjectReference Include="..\..\src\OBD.NET.Simulation\OBD.NET.Simulation.csproj" />
     <ProjectReference Include="..\..\src\OBD.NET.Tcp\OBD.NET.Tcp.csproj" />
   </ItemGroup>
 

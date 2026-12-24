@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using OBD.NET.Commands;
 using OBD.NET.Connections;
+using OBD.NET.Simulation;
 using OBD.NET.Tests.Simulation;
 using OBD.NET.Units;
 using OBD.NET.Values;
@@ -63,7 +64,7 @@ public class ObdClientTests
     [Timeout(Timeout, CooperativeCancellation = false)]
     public void Supports_all_protocols(string number, ObdProtocol protocol, string supported, string speed, uint ecu)
     {
-        SimulatedAdapter adapter = new() { Protocol = number };
+        SimulatedAdapter adapter = new() { ProtocolNumber = number };
         adapter.Respond("0100", supported);
         adapter.Respond("0120", "NO DATA");
         adapter.Respond("010D", speed);
@@ -122,7 +123,7 @@ public class ObdClientTests
     public async Task Refuses_unknown_protocols(string number)
     {
         SimulatedAdapter adapter = CreateAdapter();
-        adapter.Protocol = number;
+        adapter.ProtocolNumber = number;
 
         await AssertFails(ObdError.UnexpectedResponse, () => Connect(adapter, true));
         Assert.IsFalse(adapter.IsOpen);

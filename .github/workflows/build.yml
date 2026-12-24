@@ -96,7 +96,7 @@ jobs:
       - name: Pack
         shell: bash
         run: |
-          for project in OBD.NET OBD.NET.Serial OBD.NET.Tcp OBD.NET.Bluetooth; do
+          for project in OBD.NET OBD.NET.Serial OBD.NET.Tcp OBD.NET.Bluetooth OBD.NET.Simulation; do
             dotnet pack "src/$project" -c Release -o packages -p:JavaSdkDirectory="$JAVA_HOME_21_X64"
           done
 

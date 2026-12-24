@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using OBD.NET.Simulation;
 using OBD.NET.Tests.Simulation;
 using OBD.NET.Values;
 
@@ -252,7 +253,7 @@ public class ReadTroubleCodesTests
         // The length is part of the header of KWP.
         string shortHeader = header.Replace("87", "86", StringComparison.Ordinal);
 
-        SimulatedAdapter adapter = new() { Protocol = protocol };
+        SimulatedAdapter adapter = new() { ProtocolNumber = protocol };
         adapter.Respond("0100", AddChecksum($"{shortHeader} 41 00 BE 3E B8 10", isJ1850));
         return adapter;
     }

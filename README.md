@@ -20,6 +20,7 @@ All packages need .NET 10 or newer. Install the ones for your kind of adapter, t
 | `OBD.NET.Tcp` | `TcpConnection`: WiFi adapters | All |
 | `OBD.NET.Bluetooth` | `BluetoothConnection`: paired adapters with classic Bluetooth | Windows, Linux, Android |
 | | `BleConnection`: adapters with Bluetooth Low Energy (experimental) | Windows, Android, iOS, macOS |
+| `OBD.NET.Simulation` | `SimulatedAdapter`: no hardware, to [try your app without a car](#testing-without-a-car) | All |
 
 ## Quick start
 Plug in the adapter and turn on the ignition. This reads the speed through a serial port:
@@ -223,6 +224,20 @@ public sealed class NetworkConnection(string host, int port) : ObdConnection
     protected override Stream Open() => new TcpClient(host, port).GetStream();
 }
 ```
+
+## Testing without a car
+The package `OBD.NET.Simulation` contains an adapter and a car without hardware. You decide which PIDs the car supports, and which bytes it answers with:
+
+```csharp
+SimulatedAdapter adapter = new();
+adapter.Ecus.Add(new SimulatedEcu(0x7E8) { Values = { [0x0C] = [0x1A, 0xF8], [0x0D] = [50] } });
+adapter.Respond("03", "7E8 04 43 01 03 01");                                    // everything except PIDs: the lines of the adapter
+
+using ObdClient client = ObdClient.Connect(adapter);
+Console.WriteLine(client.Query(Pids.VehicleSpeed).Value);                       // 50 km/h
+```
+
+`Commands` tells what was sent to the adapter, and `Disconnect` shows how your app handles a lost connection.
 
 ## Errors
 If the adapter can't be reached, connecting fails with the exception of the system, for example an `IOException` or a `SocketException`. Everything else is an `ObdException` with the reason:

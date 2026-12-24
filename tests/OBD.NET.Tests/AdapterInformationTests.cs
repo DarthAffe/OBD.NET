@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using OBD.NET.Commands;
+using OBD.NET.Simulation;
 using OBD.NET.Tests.Simulation;
 using OBD.NET.Units;
 using OBD.NET.Values;

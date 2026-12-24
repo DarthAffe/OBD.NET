@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using OBD.NET.Commands;
+using OBD.NET.Simulation;
 using OBD.NET.Tests.Simulation;
 
 namespace OBD.NET.Tests;
@@ -53,7 +54,7 @@ public class ReadVehicleInformationTests
     [Timeout(Timeout, CooperativeCancellation = false)]
     public async Task Supports_older_protocols(string protocol, string header, bool isJ1850)
     {
-        SimulatedAdapter adapter = new() { Protocol = protocol };
+        SimulatedAdapter adapter = new() { ProtocolNumber = protocol };
         adapter.Respond("0100", MessageChecksum.Add($"{header.Replace("87", "86", StringComparison.Ordinal)} 41 00 BE 3E B8 10", isJ1850));
         string[] lines = [.. OldVinMessages.Select(x => MessageChecksum.Add($"{header} {x}", isJ1850))];
         adapter.Respond("0902", lines);

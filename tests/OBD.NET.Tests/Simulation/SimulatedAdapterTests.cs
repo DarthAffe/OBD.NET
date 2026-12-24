@@ -1,9 +1,12 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using OBD.NET.Commands;
+using OBD.NET.Simulation;
 
 namespace OBD.NET.Tests.Simulation;
 
@@ -38,6 +41,63 @@ public class SimulatedAdapterTests
 
         Assert.AreEqual("ATZ ATE0 010D 010D 010C ATXY HELLO ATL1 ATSP6", string.Join(' ', adapter.Commands));
     }
+
+    // The examples of the documentation, which only use what is public.
+    [TestMethod]
+    [Timeout(Timeout, CooperativeCancellation = false)]
+    public void Works_like_a_car()
+    {
+        SimulatedAdapter adapter = new();
+        adapter.Ecus.Add(new SimulatedEcu(0x7E8) { Values = { [0x0C] = [0x1A, 0xF8], [0x0D] = [50] } });
+        adapter.Respond("03", "7E8 04 43 01 03 01");
+        adapter.RespondTo(new EcuAddress(0x7E1), "22 1940", "7E9 04 62 19 40 5A");
+        using ObdClient client = ObdClient.Connect(adapter);
+
+        Assert.AreEqual(ObdProtocol.Can11Bit500K, client.Protocol);
+        Assert.AreEqual(50, client.Query(Pids.VehicleSpeed).Value.KilometersPerHour);
+        Assert.AreEqual(1726, client.QueryMany([Pids.EngineSpeed, Pids.VehicleSpeed]).Get(Pids.EngineSpeed).Value.RevolutionsPerMinute);
+        Assert.AreEqual("P0301", string.Join(' ', client.ReadTroubleCodes().Select(x => x.Value)));
+        Assert.AreEqual(0x5A, client.Query(new ObdCommand<byte>(0x22, [0x19, 0x40], "Own", 1, d => d[0], new EcuAddress(0x7E1))).Value);
+        Assert.AreEqual("0C 0D", string.Join(' ', client.GetSupportedPids().Select(x => $"{x.Id:X2}")));
+
+        adapter.Disconnect();
+        Assert.AreEqual(ObdError.ConnectionLost, Assert.ThrowsExactly<ObdException>(() => client.Query(Pids.VehicleSpeed)).Error);
+    }
+
+    [TestMethod]
+    [DataRow(ObdProtocol.Can11Bit250K, 0x7E9U, 0x7E1U)]
+    [DataRow(ObdProtocol.Can29Bit500K, 0x18DAF118U, 0x18DA18F1U)]
+    [DataRow(ObdProtocol.Can29Bit250K, 0x18DAF118U, 0x18DA18F1U)]
+    [Timeout(Timeout, CooperativeCancellation = false)]
+    public void Has_the_chosen_protocol(ObdProtocol protocol, uint id, uint request)
+    {
+        SimulatedAdapter adapter = new() { Protocol = protocol };
+        SimulatedEcu ecu = new(id) { Values = { [0x0D] = [50] } };
+        adapter.Ecus.Add(ecu);
+        adapter.RespondTo(new EcuAddress(request), "221940", $"{id:X} 04 62 19 40 5A");
+        using ObdClient client = ObdClient.Connect(adapter);
+
+        Assert.AreEqual(protocol, adapter.Protocol);
+        Assert.AreEqual(protocol, client.Protocol);
+        Assert.AreEqual(ecu.Id, client.QueryMany([Pids.VehicleSpeed], new EcuAddress(request)).Get(Pids.VehicleSpeed).Ecu);
+        Assert.AreEqual(0x5A, client.Query(new ObdCommand<byte>(0x22, [0x19, 0x40], "Own", 1, d => d[0], new EcuAddress(request))).Value);
+
+        // Without an ECU this goes to all of them, which is a different request.
+        Assert.IsFalse(client.TryQuery(new ObdCommand<byte>(0x22, [0x19, 0x40], "Own", 1, d => d[0]), out _));
+    }
+
+    [TestMethod]
+    [DataRow(ObdProtocol.Automatic)]
+    [DataRow((ObdProtocol)10)]
+    public void Needs_a_protocol_a_car_can_use(ObdProtocol protocol) => Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => new SimulatedAdapter { Protocol = protocol });
+
+    [TestMethod]
+    [DataRow(0x7E0U)]
+    [DataRow(0x7E7U)]
+    [DataRow(0x7F0U)]
+    [DataRow(0x18DA10F1U)]
+    [DataRow(0x18DAF200U)]
+    public void Needs_an_id_that_is_defined_for_answers(uint id) => Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => new SimulatedEcu(id));
 
     [TestMethod]
     [Timeout(Timeout, CooperativeCancellation = false)]

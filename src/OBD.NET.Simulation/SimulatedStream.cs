@@ -4,7 +4,7 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace OBD.NET.Tests.Simulation;
+namespace OBD.NET.Simulation;
 
 /// <summary>
 /// The stream of a <see cref="SimulatedAdapter"/>. A read that is already waiting ignores its cancellation token, as serial ports on Windows do.

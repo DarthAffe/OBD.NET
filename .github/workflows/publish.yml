@@ -36,7 +36,7 @@ jobs:
 
       - name: Check that all packages have the version of the tag
         run: |
-          for package in OBD.NET OBD.NET.Serial OBD.NET.Tcp OBD.NET.Bluetooth; do
+          for package in OBD.NET OBD.NET.Serial OBD.NET.Tcp OBD.NET.Bluetooth OBD.NET.Simulation; do
             for extension in nupkg snupkg; do
               file="packages/$package.${GITHUB_REF_NAME#v}.$extension"
               if [ ! -f "$file" ]; then

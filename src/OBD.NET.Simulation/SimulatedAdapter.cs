@@ -6,19 +6,33 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using OBD.NET.Commands;
 using OBD.NET.Connections;
 
-namespace OBD.NET.Tests.Simulation;
+namespace OBD.NET.Simulation;
 
 /// <summary>
-/// An ELM327 without hardware. It behaves as described in the datasheet and answers with the lines set by <see cref="Respond"/>.
+/// An ELM327 and a car without hardware, for tests and to try an app at the desk.
 /// </summary>
+/// <remarks>
+/// The <see cref="Ecus"/> answer requests for PIDs. Everything else, such as trouble codes, has to be set with <see cref="Respond"/> or <see cref="RespondTo(EcuAddress, string, string[])"/>.
+/// Only one client can be connected at a time, as with a real adapter.
+/// </remarks>
+/// <example>
+/// <code>
+/// SimulatedAdapter adapter = new();
+/// adapter.Ecus.Add(new SimulatedEcu(0x7E8) { Values = { [0x0C] = [0x1A, 0xF8], [0x0D] = [50] } });
+///
+/// using ObdClient client = ObdClient.Connect(adapter);
+/// Console.WriteLine(client.Query(Pids.VehicleSpeed).Value); // 50 km/h
+/// </code>
+/// </example>
 [SuppressMessage("Design", "CA1001", Justification = "The stream belongs to the one who opened the connection.")]
-internal sealed class SimulatedAdapter : ObdConnection
+public sealed class SimulatedAdapter : ObdConnection
 {
     #region Constants
 
-    public const string Version = "ELM327 v2.2";
+    internal const string Version = "ELM327 v2.2";
 
     #endregion
 
@@ -51,82 +65,103 @@ internal sealed class SimulatedAdapter : ObdConnection
     private int _executionCount;
     private int _receivedCount;
 
+    /// <inheritdoc />
     public override string Name => "Simulator";
 
     /// <summary>
-    /// Gets the ECUs that answer PIDs without a line set by <see cref="Respond"/>. They have to be added before connecting.
+    /// Gets the ECUs of the car. They have to be added before connecting.
     /// </summary>
-    public List<SimulatedEcu> Ecus { get; } = [];
+    public IList<SimulatedEcu> Ecus { get; } = [];
 
     /// <summary>
     /// Gets or sets a value indicating whether the adapter understands the number of expected lines at the end of a request.
     /// </summary>
-    public bool CanLimitAnswers { get; set; } = true;
+    internal bool CanLimitAnswers { get; set; } = true;
 
     /// <summary>
     /// Gets or sets a value indicating whether the adapter can remove its receive filter without losing the other settings.
     /// </summary>
-    public bool CanResetFilter { get; set; } = true;
+    internal bool CanResetFilter { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets the protocol of the car. It has to be set before connecting.
+    /// </summary>
+    /// <remarks>
+    /// The default is <see cref="ObdProtocol.Can11Bit500K"/>. The <see cref="Ecus"/> only work with CAN, and their IDs need the right length for the protocol.
+    /// With older protocols, all answers have to be set with <see cref="Respond"/>, including the checksum at the end of each line.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">The value is not a protocol a car can use.</exception>
+    public ObdProtocol Protocol
+    {
+        get => (ObdProtocol)(ProtocolNumber[^1] - '0');
+        set
+        {
+            if (!Enum.IsDefined(value) || (value == ObdProtocol.Automatic))
+                throw new ArgumentOutOfRangeException(nameof(value), value, "The car needs a certain protocol.");
+
+            ProtocolNumber = $"A{(int)value}";
+        }
+    }
 
     /// <summary>
     /// Gets or sets the answer to ATDPN.
     /// </summary>
-    public string Protocol { get; set; } = "A6";
+    internal string ProtocolNumber { get; set; } = "A6";
 
     /// <summary>
     /// Gets or sets a value indicating whether the echo can't be turned off.
     /// </summary>
-    public bool AlwaysEchoes { get; set; }
+    internal bool AlwaysEchoes { get; set; }
 
     /// <summary>
     /// Gets or sets how many bytes a single read returns at most, to simulate answers that arrive in small pieces.
     /// </summary>
-    public int MaximumReadLength { get; set; } = int.MaxValue;
+    internal int MaximumReadLength { get; set; } = int.MaxValue;
 
     /// <summary>
     /// Gets or sets how long an asynchronous write takes. Without a delay it completes right away.
     /// </summary>
-    public TimeSpan WriteDelay { get; set; }
+    internal TimeSpan WriteDelay { get; set; }
 
     /// <summary>
     /// Gets or sets how long an asynchronous flush takes. Without a delay it completes right away.
     /// </summary>
-    public TimeSpan FlushDelay { get; set; }
+    internal TimeSpan FlushDelay { get; set; }
 
     /// <summary>
     /// Gets or sets a function that returns how long the adapter takes to answer the next command. Without it, answers are sent right away.
     /// </summary>
-    public Func<TimeSpan>? AnswerDelay { get; set; }
+    internal Func<TimeSpan>? AnswerDelay { get; set; }
 
     /// <summary>
     /// Gets or sets a value indicating whether the adapter doesn't notice anything it receives, for example because it has no power or is just starting.
     /// </summary>
-    public bool IsSilent { get; set; }
+    internal bool IsSilent { get; set; }
 
     /// <summary>
     /// Gets or sets a value indicating whether writes wait until the stream is disposed.
     /// </summary>
-    public bool IsWriteBlocked { get; set; }
+    internal bool IsWriteBlocked { get; set; }
 
     /// <summary>
     /// Gets or sets the exception that is thrown by writes.
     /// </summary>
-    public Exception? WriteError { get; set; }
+    internal Exception? WriteError { get; set; }
 
     /// <summary>
     /// Gets or sets how long closing the stream takes. Until then the adapter is still in use, but reads and writes already fail.
     /// </summary>
-    public TimeSpan DisposeDelay { get; set; }
+    internal TimeSpan DisposeDelay { get; set; }
 
     /// <summary>
     /// Gets or sets the exception that is thrown after closing the stream.
     /// </summary>
-    public Exception? DisposeError { get; set; }
+    internal Exception? DisposeError { get; set; }
 
     /// <summary>
     /// Gets how many bytes were sent to the adapter, including those it didn't notice.
     /// </summary>
-    public int ReceivedCount
+    internal int ReceivedCount
     {
         get
         {
@@ -138,7 +173,7 @@ internal sealed class SimulatedAdapter : ObdConnection
     /// <summary>
     /// Gets a value indicating whether someone is connected to the adapter.
     /// </summary>
-    public bool IsOpen
+    internal bool IsOpen
     {
         get
         {
@@ -166,12 +201,42 @@ internal sealed class SimulatedAdapter : ObdConnection
     #region Methods
 
     /// <summary>
-    /// Sets the lines the adapter answers a command with. This also replaces the built-in answers.
+    /// Sets the lines the adapter answers a command with. This also replaces the answers of the <see cref="Ecus"/> and the adapter itself.
     /// </summary>
+    /// <remarks>
+    /// The lines have to look like the ones of a real adapter that shows the headers. With CAN, this is the ID of the ECU, the number of bytes and then the message.
+    /// Requests that are only sent to a single ECU don't get this answer, use <see cref="RespondTo(EcuAddress, string, string[])"/> for them.
+    /// </remarks>
+    /// <example>
+    /// <code>
+    /// adapter.Respond("03", "7E8 04 43 01 03 01"); // the engine has the trouble code P0301
+    /// </code>
+    /// </example>
+    /// <param name="command">The command, for example <c>03</c> or <c>ATRV</c>. Upper case and spaces don't matter.</param>
+    /// <param name="lines">The lines. Without any, there is only the prompt.</param>
     public void Respond(string command, params string[] lines)
     {
         lock (_lock)
             _answers[Normalize(command)] = lines;
+    }
+
+    /// <summary>
+    /// Sets the lines a single ECU answers a command with, if the command is only sent to this ECU.
+    /// </summary>
+    /// <example>
+    /// <code>
+    /// adapter.RespondTo(new EcuAddress(0x7E1), "22 1940", "7E9 04 62 19 40 5A");
+    /// </code>
+    /// </example>
+    /// <param name="ecu">The address of the ECU.</param>
+    /// <param name="command">The command. Upper case and spaces don't matter.</param>
+    /// <param name="lines">The lines, as described for <see cref="Respond"/>.</param>
+    public void RespondTo(EcuAddress ecu, string command, params string[] lines)
+    {
+        ArgumentNullException.ThrowIfNull(ecu);
+
+        // The adapter only gets the last three bytes of an extended ID.
+        RespondTo(ecu.RequestId <= 0x7FF ? $"{ecu.RequestId:X3}" : $"{ecu.RequestId & 0xFFFFFF:X6}", command, lines);
     }
 
     /// <summary>
@@ -180,12 +245,12 @@ internal sealed class SimulatedAdapter : ObdConnection
     /// <param name="header">The header the request has to be sent with, as it is given to the adapter.</param>
     /// <param name="command">The command.</param>
     /// <param name="lines">The lines.</param>
-    public void RespondTo(string header, string command, params string[] lines) => Respond($"{header}:{command}", lines);
+    internal void RespondTo(string header, string command, params string[] lines) => Respond($"{header}:{command}", lines);
 
     /// <summary>
     /// Sets the lines the adapter answers a command with, but only for the next time.
     /// </summary>
-    public void RespondOnce(string command, params string[] lines)
+    internal void RespondOnce(string command, params string[] lines)
     {
         lock (_lock)
             _singleAnswers[Normalize(command)] = lines;
@@ -195,7 +260,7 @@ internal sealed class SimulatedAdapter : ObdConnection
     /// Sets the lines the adapter sends the next time it listens to the bus. Afterwards it continues to listen, except if the last line is an error.
     /// Can be called several times. The first line that is not a message is sent without a filter, as well as everything after it.
     /// </summary>
-    public void Monitor(params string[] lines)
+    internal void Monitor(params string[] lines)
     {
         lock (_lock)
             _busMessages.Enqueue(lines);
@@ -204,7 +269,7 @@ internal sealed class SimulatedAdapter : ObdConnection
     /// <summary>
     /// Behaves as if the power was gone for a moment. All settings are lost, so there are also no headers until they are turned on again.
     /// </summary>
-    public void Restart(string? banner)
+    internal void Restart(string? banner)
     {
         lock (_lock)
         {
@@ -218,7 +283,7 @@ internal sealed class SimulatedAdapter : ObdConnection
     /// <summary>
     /// Keeps the adapter busy with a command until it is interrupted or a prompt is sent with <see cref="Send"/>.
     /// </summary>
-    public void Hold(string command)
+    internal void Hold(string command)
     {
         lock (_lock)
             _heldCommands.Add(Normalize(command));
@@ -227,7 +292,7 @@ internal sealed class SimulatedAdapter : ObdConnection
     /// <summary>
     /// Drops a command without an answer and a prompt, as if it had never arrived completely.
     /// </summary>
-    public void Lose(string command)
+    internal void Lose(string command)
     {
         lock (_lock)
             _lostCommands.Add(Normalize(command));
@@ -236,7 +301,7 @@ internal sealed class SimulatedAdapter : ObdConnection
     /// <summary>
     /// Sends text without waiting for a command. Nothing is added to it.
     /// </summary>
-    public void Send(string text)
+    internal void Send(string text)
     {
         lock (_lock)
         {
@@ -248,8 +313,9 @@ internal sealed class SimulatedAdapter : ObdConnection
     }
 
     /// <summary>
-    /// Ends the connection. A waiting read returns 0, or throws the <paramref name="error"/> if there is one.
+    /// Ends the connection, for example to see how an app handles this. It is possible to connect again afterwards.
     /// </summary>
+    /// <param name="error">The exception the client gets, or <c>null</c> if the connection just ends.</param>
     public void Disconnect(Exception? error = null)
     {
         lock (_lock)
@@ -262,13 +328,14 @@ internal sealed class SimulatedAdapter : ObdConnection
     /// <summary>
     /// Ends the connection like <see cref="Disconnect"/>, but as with a serial port the adapter stays in use until the stream is closed.
     /// </summary>
-    public void Unplug(Exception? error = null)
+    internal void Unplug(Exception? error = null)
     {
         lock (_lock)
             _stream?.Disconnect(error);
     }
 
-    protected internal override Stream Open()
+    /// <inheritdoc />
+    protected override Stream Open()
     {
         lock (_lock)
         {
@@ -472,7 +539,7 @@ internal sealed class SimulatedAdapter : ObdConnection
             case "I":
                 return [Version];
 
-            // Only used if the test has set an answer.
+            // Only used if there is an own answer.
             case "MA":
                 return ["?"];
 
@@ -491,7 +558,7 @@ internal sealed class SimulatedAdapter : ObdConnection
                 return ["OK"];
 
             case "DPN":
-                return [Protocol];
+                return [ProtocolNumber];
 
             case "H1":
                 _areHeadersMissing = false;

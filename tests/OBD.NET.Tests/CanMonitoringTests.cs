@@ -9,6 +9,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using OBD.NET.Commands;
 using OBD.NET.Protocol;
+using OBD.NET.Simulation;
 using OBD.NET.Tests.Simulation;
 
 namespace OBD.NET.Tests;
@@ -80,7 +81,7 @@ public class CanMonitoringTests
     public async Task Uses_the_protocol_of_the_car(string protocol, string command, string message, string filter)
     {
         SimulatedAdapter adapter = CreateAdapter();
-        adapter.Protocol = protocol;
+        adapter.ProtocolNumber = protocol;
         using ObdClient client = ObdClient.Connect(adapter);
         int count = adapter.Commands.Count;
 
@@ -194,7 +195,7 @@ public class CanMonitoringTests
     public async Task Tells_the_adapter_what_is_needed(string protocol, string filters, string expected)
     {
         SimulatedAdapter adapter = CreateAdapter();
-        adapter.Protocol = protocol;
+        adapter.ProtocolNumber = protocol;
         using ObdClient client = ObdClient.Connect(adapter);
         int count = adapter.Commands.Count;
 
@@ -233,7 +234,7 @@ public class CanMonitoringTests
     [Timeout(Timeout, CooperativeCancellation = false)]
     public void Needs_a_car_with_can()
     {
-        SimulatedAdapter adapter = new() { Protocol = "5" };
+        SimulatedAdapter adapter = new() { ProtocolNumber = "5" };
         adapter.Respond("0100", MessageChecksum.Add("86 F1 10 41 00 00 18 00 00", false));
         using ObdClient client = ObdClient.Connect(adapter);
 

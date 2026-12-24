@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using OBD.NET.Commands;
+using OBD.NET.Simulation;
 using OBD.NET.Tests.Simulation;
 using OBD.NET.Units;
 using OBD.NET.Values;
@@ -88,7 +89,7 @@ public class TargetTests
     [Timeout(Timeout, CooperativeCancellation = false)]
     public void Supports_most_protocols(string protocol, uint request, uint response, string supported, string answer, string speed, string select, string reset)
     {
-        SimulatedAdapter adapter = new() { Protocol = protocol };
+        SimulatedAdapter adapter = new() { ProtocolNumber = protocol };
         adapter.Respond("0100", AddChecksum(supported, protocol));
         adapter.Respond("010D", AddChecksum(speed, protocol));
         adapter.RespondTo($"{request & 0xFFFFFF:X}", "221940", AddChecksum(answer, protocol));
@@ -108,7 +109,7 @@ public class TargetTests
     [Timeout(Timeout, CooperativeCancellation = false)]
     public async Task Reads_the_data_of_older_cars(string protocol, uint request, uint response, string supported, string[] answer, int lineCount)
     {
-        SimulatedAdapter adapter = new() { Protocol = protocol };
+        SimulatedAdapter adapter = new() { ProtocolNumber = protocol };
         adapter.Respond("0100", AddChecksum(supported, protocol));
         adapter.RespondTo($"{request:X}", "2101", [.. answer.Select(x => AddChecksum(x, protocol))]);
         using ObdClient client = ObdClient.Connect(adapter);
@@ -136,7 +137,7 @@ public class TargetTests
     [Timeout(Timeout, CooperativeCancellation = false)]
     public async Task Does_not_send_requests_the_protocol_has_no_address_for(string protocol, uint request)
     {
-        SimulatedAdapter adapter = new() { Protocol = protocol };
+        SimulatedAdapter adapter = new() { ProtocolNumber = protocol };
         adapter.Respond("0100", protocol switch
         {
             "6" => "7E8 06 41 00 00 18 00 00",

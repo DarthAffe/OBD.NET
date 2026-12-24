@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using OBD.NET.Commands;
+using OBD.NET.Simulation;
 using OBD.NET.Tests.Simulation;
 using OBD.NET.Units;
 
@@ -215,7 +216,7 @@ public class QueryManyTests
         byte[] ids = [0x04, 0x05, 0x0B, 0x0C, 0x0D, 0x0F, 0x10, 0x11];
         SimulatedEcu ecu = CreateEcu(gearbox, ids);
         SimulatedAdapter adapter = CreateAdapter(CreateEcu(engine, ids), ecu);
-        adapter.Protocol = protocol;
+        adapter.ProtocolNumber = protocol;
         adapter.RespondTo(select[4..], "221940", $"{gearbox:X}0462194005");
         using ObdClient client = ObdClient.Connect(adapter);
         int count = adapter.Commands.Count;
@@ -304,7 +305,7 @@ public class QueryManyTests
         SimulatedEcu ecu = CreateEcu(gearbox, 0x0C, 0x0D);
         ecu.OnlyAnswersAll = true;
         SimulatedAdapter adapter = CreateAdapter(CreateEcu(engine, 0x0C, 0x0D), ecu);
-        adapter.Protocol = protocol;
+        adapter.ProtocolNumber = protocol;
         if (isRejected)
             adapter.RespondTo(select[4..], "010C0D", $"{gearbox:X}037F0111");
 
@@ -406,7 +407,7 @@ public class QueryManyTests
     public void Asks_a_single_ecu_with_older_protocols(string protocol, uint request, string supported, string engineSpeed, string speed, string select)
     {
         bool isJ1850 = protocol != "5";
-        SimulatedAdapter adapter = new() { Protocol = protocol };
+        SimulatedAdapter adapter = new() { ProtocolNumber = protocol };
         adapter.Respond("0100", AddChecksum($"{supported} 10 41 00 00 18 00 00", isJ1850));
         adapter.RespondTo($"{request:X}", "010C", AddChecksum($"{engineSpeed} 10 41 0C 1A F8", isJ1850));
         adapter.RespondTo($"{request:X}", "010D", AddChecksum($"{speed} 10 41 0D 32", isJ1850));
@@ -564,7 +565,7 @@ public class QueryManyTests
     [Timeout(Timeout, CooperativeCancellation = false)]
     public void Reads_the_values_separately_with_older_protocols(string protocol, string supported, bool isJ1850)
     {
-        SimulatedAdapter adapter = new() { Protocol = protocol };
+        SimulatedAdapter adapter = new() { ProtocolNumber = protocol };
         adapter.Respond("0100", AddChecksum(supported, isJ1850));
         adapter.Respond("010C", AddChecksum("48 6B 10 41 0C 1A F8", isJ1850));
         adapter.Respond("010D", AddChecksum("48 6B 10 41 0D 32", isJ1850));
@@ -604,7 +605,9 @@ public class QueryManyTests
     private static SimulatedAdapter CreateAdapter(params SimulatedEcu[] ecus)
     {
         SimulatedAdapter adapter = new();
-        adapter.Ecus.AddRange(ecus);
+        foreach (SimulatedEcu ecu in ecus)
+            adapter.Ecus.Add(ecu);
+
         return adapter;
     }
 

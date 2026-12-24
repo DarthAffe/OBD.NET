@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using OBD.NET.Protocol;
+using OBD.NET.Simulation;
 using OBD.NET.Tests.Simulation;
 
 namespace OBD.NET.Tests.Protocol;

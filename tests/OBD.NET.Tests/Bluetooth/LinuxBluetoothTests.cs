@@ -8,6 +8,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using OBD.NET.Bluetooth;
 using OBD.NET.Commands;
 using OBD.NET.Connections;
+using OBD.NET.Simulation;
 using OBD.NET.Tests.Simulation;
 
 namespace OBD.NET.Tests.Bluetooth;

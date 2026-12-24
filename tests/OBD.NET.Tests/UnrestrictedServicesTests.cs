@@ -3,7 +3,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using OBD.NET.Commands;
-using OBD.NET.Tests.Simulation;
+using OBD.NET.Simulation;
 
 namespace OBD.NET.Tests;
 

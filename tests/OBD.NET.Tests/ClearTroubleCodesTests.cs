@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using OBD.NET.Commands;
+using OBD.NET.Simulation;
 using OBD.NET.Tests.Simulation;
 using OBD.NET.Values;
 
@@ -46,7 +47,7 @@ public class ClearTroubleCodesTests
     [Timeout(Timeout, CooperativeCancellation = false)]
     public async Task Supports_older_protocols(string protocol, string header, bool isJ1850)
     {
-        SimulatedAdapter adapter = new() { Protocol = protocol };
+        SimulatedAdapter adapter = new() { ProtocolNumber = protocol };
         adapter.Respond("0100", MessageChecksum.Add($"{header.Replace("81", "86", StringComparison.Ordinal)} 41 00 BE 3E B8 10", isJ1850));
         adapter.Respond("04", MessageChecksum.Add($"{header} 44", isJ1850));
         await using ObdClient client = await Connect(adapter, true);

@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using OBD.NET.Commands;
+using OBD.NET.Simulation;
 using OBD.NET.Tests.Simulation;
 using OBD.NET.Values;
 
@@ -144,7 +145,7 @@ public class ReadTestResultsTests
         // The length is part of the header of KWP.
         string Create(string ecu, string message) => MessageChecksum.Add($"{header.Replace("87", $"8{(message.Length + 1) / 3}", StringComparison.Ordinal)} {ecu} {message}", isJ1850);
 
-        SimulatedAdapter adapter = new() { Protocol = protocol };
+        SimulatedAdapter adapter = new() { ProtocolNumber = protocol };
         adapter.Respond("0100", Create("10", "41 00 BE 3E B8 10"));
         adapter.Respond("0113", Create("10", "41 13 11"));
         adapter.Respond("0600", Create("10", "46 00 FF 60 00 00 00"), Create("18", "46 00 FF 20 00 00 00"));
@@ -178,7 +179,7 @@ public class ReadTestResultsTests
     public async Task Reads_only_the_oxygen_sensors_if_there_is_nothing_else()
     {
         // This car has PID 1D, so the bits belong to four banks with two sensors each.
-        SimulatedAdapter adapter = new() { Protocol = "3" };
+        SimulatedAdapter adapter = new() { ProtocolNumber = "3" };
         adapter.Respond("0100", MessageChecksum.Add("48 6B 10 41 00 BE 3E 98 18", false));
         adapter.Respond("011D", MessageChecksum.Add("48 6B 10 41 1D 86", false));
         foreach (string sensor in new[] { "02", "04", "80" })
@@ -202,7 +203,7 @@ public class ReadTestResultsTests
     [Timeout(Timeout, CooperativeCancellation = false)]
     public async Task Fails_if_an_older_car_has_no_lists()
     {
-        SimulatedAdapter adapter = new() { Protocol = "3" };
+        SimulatedAdapter adapter = new() { ProtocolNumber = "3" };
         adapter.Respond("0100", MessageChecksum.Add("48 6B 10 41 00 BE 3E B8 10", false));
         adapter.Respond("0113", MessageChecksum.Add("48 6B 10 41 13 03", false));
         await using ObdClient client = await Connect(adapter, true);
@@ -210,7 +211,7 @@ public class ReadTestResultsTests
         await AssertFails(ObdError.NoData, client, true);
 
         // This one doesn't tell which oxygen sensors it has.
-        SimulatedAdapter other = new() { Protocol = "3" };
+        SimulatedAdapter other = new() { ProtocolNumber = "3" };
         other.Respond("0100", MessageChecksum.Add("48 6B 10 41 00 98 18 00 00", false));
         await using ObdClient otherClient = await Connect(other, true);
 

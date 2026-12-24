@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using OBD.NET.Commands;
+using OBD.NET.Simulation;
 using OBD.NET.Tests.Simulation;
 using OBD.NET.Units;
 using OBD.NET.Values;
@@ -96,7 +97,7 @@ public class ReadFreezeFramesTests
         // The length is part of the header of KWP.
         string GetHeader(int length) => header.Replace("87", $"8{length}", StringComparison.Ordinal);
 
-        SimulatedAdapter adapter = new() { Protocol = protocol };
+        SimulatedAdapter adapter = new() { ProtocolNumber = protocol };
         adapter.Respond("0100", MessageChecksum.Add($"{GetHeader(6)} 41 00 BE 3E B8 10", isJ1850));
         adapter.Respond("020200", MessageChecksum.Add($"{GetHeader(5)} 42 02 00 01 33", isJ1850));
         adapter.Respond("020000", MessageChecksum.Add($"{GetHeader(7)} 42 00 00 40 18 00 00", isJ1850));
