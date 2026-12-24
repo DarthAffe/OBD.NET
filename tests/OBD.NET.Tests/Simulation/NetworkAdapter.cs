@@ -64,9 +64,9 @@ internal sealed class NetworkAdapter : IDisposable
                 answers.Join();
             }
         }
-        catch (Exception exception) when (exception is SocketException or ObjectDisposedException or InvalidOperationException)
+        catch (Exception exception) when (exception is SocketException or IOException or ObjectDisposedException or InvalidOperationException)
         {
-            // The test has ended.
+            // The test has ended, maybe right after the connection was accepted.
         }
     }
 

@@ -9,6 +9,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using OBD.NET;
+using OBD.NET.Bluetooth;
 using OBD.NET.Commands;
 using OBD.NET.Connections;
 using OBD.NET.ConsoleSample;
@@ -25,6 +26,7 @@ Console.OutputEncoding = Encoding.UTF8;
 
 string? portName = null;
 string? wifiAddress = null;
+string? bluetoothAddress = null;
 string? logFile = null;
 int baudRate = 38400;
 List<string> commands = [];
@@ -36,6 +38,8 @@ for (int i = 0; i < args.Length; i++)
         commands.Add(args[++i]);
     else if ((args[i] == "--wifi") && (i + 1 < args.Length))
         wifiAddress = args[++i];
+    else if ((args[i] == "--bluetooth") && (i + 1 < args.Length))
+        bluetoothAddress = args[++i];
     else if ((args[i] == "--baud") && (i + 1 < args.Length) && int.TryParse(args[i + 1], out baudRate) && (baudRate > 0))
         i++;
     else if ((portName == null) && !args[i].StartsWith('-'))
@@ -45,12 +49,22 @@ for (int i = 0; i < args.Length; i++)
 }
 
 ObdConnection connection;
-if ((portName != null) && (wifiAddress == null))
-    connection = new SerialConnection(portName, baudRate);
-else if ((portName == null) && (wifiAddress != null))
-    connection = new TcpConnection(wifiAddress);
-else
+try
+{
+    if ((portName != null) && (wifiAddress == null) && (bluetoothAddress == null))
+        connection = new SerialConnection(portName, baudRate);
+    else if ((portName == null) && (wifiAddress != null) && (bluetoothAddress == null))
+        connection = new TcpConnection(wifiAddress);
+    else if ((portName == null) && (wifiAddress == null) && (bluetoothAddress != null))
+        connection = new BluetoothConnection(bluetoothAddress);
+    else
+        return ShowUsage();
+}
+catch (ArgumentException exception)
+{
+    Console.WriteLine(exception.Message);
     return ShowUsage();
+}
 
 using CancellationTokenSource stop = new();
 Console.CancelKeyPress += (_, e) =>
@@ -92,7 +106,7 @@ catch (OperationCanceledException)
     Console.WriteLine("Stopped.");
     return 0;
 }
-catch (Exception exception) when (exception is ObdException or IOException or SocketException or UnauthorizedAccessException or ArgumentException)
+catch (Exception exception) when (exception is ObdException or IOException or SocketException or UnauthorizedAccessException or ArgumentException or PlatformNotSupportedException)
 {
     Console.WriteLine();
     Console.WriteLine($"Failed: {exception.Message}");
@@ -103,12 +117,23 @@ static int ShowUsage()
 {
     Console.WriteLine("Usage: OBD.NET.ConsoleSample <port> [--baud <speed>] [--log <file>] [--send <command>]...");
     Console.WriteLine("       OBD.NET.ConsoleSample --wifi <address> [--log <file>] [--send <command>]...");
-    Console.WriteLine("  --wifi   Uses a WiFi adapter. Its address usually is 192.168.0.10.");
-    Console.WriteLine("  --send   Sends a raw command, for example ATRV or 0105, without any protection. Can be used several times.");
+    Console.WriteLine("       OBD.NET.ConsoleSample --bluetooth <address> [--log <file>] [--send <command>]...");
+    Console.WriteLine("  --wifi       Uses a WiFi adapter. Its address usually is 192.168.0.10.");
+    Console.WriteLine("  --bluetooth  Uses a paired Bluetooth adapter without a serial port. Only on Windows.");
+    Console.WriteLine("  --send       Sends a raw command, for example ATRV or 0105, without any protection. Can be used several times.");
     Console.WriteLine();
 
     string[] ports = [.. SerialPort.GetPortNames().Distinct().Order()];
     Console.WriteLine(ports.Length == 0 ? "This computer has no serial ports." : $"Ports of this computer: {string.Join(", ", ports)}");
+
+    if (OperatingSystem.IsWindows())
+    {
+        IReadOnlyList<BluetoothConnection> devices = BluetoothConnection.GetPairedDevices();
+        Console.WriteLine(devices.Count == 0 ? "No Bluetooth devices are paired, or Bluetooth is turned off." : "Paired Bluetooth devices:");
+        foreach (BluetoothConnection device in devices)
+            Console.WriteLine($"  {device.Address}  {device.Name}");
+    }
+
     return 1;
 }
 

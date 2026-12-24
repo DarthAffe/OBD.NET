@@ -9,6 +9,7 @@
     <Project Path="samples/OBD.NET.ConsoleSample/OBD.NET.ConsoleSample.csproj" />
   </Folder>
   <Folder Name="/src/">
+    <Project Path="src/OBD.NET.Bluetooth/OBD.NET.Bluetooth.csproj" />
     <Project Path="src/OBD.NET.Serial/OBD.NET.Serial.csproj" />
     <Project Path="src/OBD.NET.Tcp/OBD.NET.Tcp.csproj" />
     <Project Path="src/OBD.NET/OBD.NET.csproj" />
