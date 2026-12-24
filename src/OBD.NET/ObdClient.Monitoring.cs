@@ -36,6 +36,10 @@ public sealed partial class ObdClient
     /// <para>
     /// Temporary problems, for example if the car doesn't answer while the engine starts, don't end the loop. The readings are empty then and <see cref="ObdReadings.Exception"/> tells the reason.
     /// </para>
+    /// <para>
+    /// Values that don't change as fast can have their own loop with a longer interval, which can run at the same time. Changing the PIDs from round to round would be slower,
+    /// because the client has to learn for each combination how many lines the car answers with.
+    /// </para>
     /// </remarks>
     /// <example>
     /// <code>
@@ -56,15 +60,42 @@ public sealed partial class ObdClient
     public IAsyncEnumerable<ObdReadings> MonitorAsync(IEnumerable<Pid> pids, TimeSpan interval = default, CancellationToken cancellationToken = default)
     {
         Pid[] requested = CheckMonitoring(pids, interval);
-        return ReadRepeatedlyAsync(requested, interval, cancellationToken);
+        return ReadRepeatedlyAsync(requested, null, interval, cancellationToken);
     }
 
-    private async IAsyncEnumerable<ObdReadings> ReadRepeatedlyAsync(Pid[] pids, TimeSpan interval, [EnumeratorCancellation] CancellationToken cancellationToken)
+    /// <summary>
+    /// Reads values of a single ECU again and again until you stop. Use <see cref="ObdMonitor"/> if your app is not asynchronous.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The values are read like with <see cref="QueryMany(IEnumerable{Pid}, EcuAddress, CancellationToken)"/>. Everything else is the same as without an ECU.
+    /// </para>
+    /// <para>
+    /// If the address doesn't fit to the protocol of the car, the loop doesn't end. <see cref="ObdReadings.Exception"/> is <see cref="ObdError.NoData"/> then.
+    /// </para>
+    /// </remarks>
+    /// <param name="pids">The PIDs. There can be more than six.</param>
+    /// <param name="target">The ECU, or <c>null</c> to ask all of them.</param>
+    /// <param name="interval">
+    /// The time from one reading to the next one. By default the values are read as fast as possible. If a round returns no values at all, the next one starts at the earliest after one second.
+    /// </param>
+    /// <param name="cancellationToken">Ends the loop with an <see cref="OperationCanceledException"/>. Leaving the loop with <c>break</c> also works.</param>
+    /// <returns>The readings, without an end.</returns>
+    /// <exception cref="ObdException">The connection is lost.</exception>
+    /// <exception cref="ObjectDisposedException">The client is disposed.</exception>
+    /// <exception cref="OperationCanceledException">The <paramref name="cancellationToken"/> was cancelled.</exception>
+    public IAsyncEnumerable<ObdReadings> MonitorAsync(IEnumerable<Pid> pids, EcuAddress? target, TimeSpan interval = default, CancellationToken cancellationToken = default)
+    {
+        Pid[] requested = CheckMonitoring(pids, interval);
+        return ReadRepeatedlyAsync(requested, target, interval, cancellationToken);
+    }
+
+    private async IAsyncEnumerable<ObdReadings> ReadRepeatedlyAsync(Pid[] pids, EcuAddress? target, TimeSpan interval, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         MonitorSchedule schedule = CreateSchedule(interval);
         while (true)
         {
-            ObdReadings readings = await ReadRoundAsync(pids, true, cancellationToken).ConfigureAwait(false);
+            ObdReadings readings = await ReadRoundAsync(pids, target, true, cancellationToken).ConfigureAwait(false);
             yield return readings;
 
             TimeSpan delay = schedule.GetDelay(readings.HasValues);
@@ -89,13 +120,13 @@ public sealed partial class ObdClient
     /// <summary>
     /// Reads the values once. Temporary problems are part of the result, everything else is thrown.
     /// </summary>
-    internal ObdReadings ReadRound(Pid[] pids) => GetResult(ReadRoundAsync(pids, false, CancellationToken.None));
+    internal ObdReadings ReadRound(Pid[] pids, EcuAddress? target) => GetResult(ReadRoundAsync(pids, target, false, CancellationToken.None));
 
-    private async ValueTask<ObdReadings> ReadRoundAsync(Pid[] pids, bool isAsync, CancellationToken cancellationToken)
+    private async ValueTask<ObdReadings> ReadRoundAsync(Pid[] pids, EcuAddress? target, bool isAsync, CancellationToken cancellationToken)
     {
         try
         {
-            return await QueryManyAsync(pids, null, isAsync, cancellationToken).ConfigureAwait(false);
+            return await QueryManyAsync(pids, target, isAsync, cancellationToken).ConfigureAwait(false);
         }
         catch (ObdException exception) when (exception.Error != ObdError.ConnectionLost)
         {

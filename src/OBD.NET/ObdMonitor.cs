@@ -8,7 +8,7 @@ using OBD.NET.Protocol;
 namespace OBD.NET;
 
 /// <summary>
-/// Reads values again and again in the background and raises an event each time. Use <see cref="ObdClient.MonitorAsync"/> if your app is asynchronous.
+/// Reads values again and again in the background and raises an event each time. Use <see cref="ObdClient.MonitorAsync(IEnumerable{Pid}, TimeSpan, CancellationToken)"/> if your app is asynchronous.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -17,6 +17,9 @@ namespace OBD.NET;
 /// <para>
 /// Temporary problems, for example if the car doesn't answer while the engine starts, don't stop the monitor. The readings are empty then and <see cref="ObdReadings.Exception"/> tells the reason.
 /// If the connection is lost, the monitor raises a last event with <see cref="ObdError.ConnectionLost"/> and stops.
+/// </para>
+/// <para>
+/// Values that don't change as fast can have their own monitor with a longer interval. Several monitors can use the same client at the same time.
 /// </para>
 /// </remarks>
 /// <example>
@@ -37,6 +40,7 @@ public sealed class ObdMonitor : IDisposable
 
     private readonly ObdClient _client;
     private readonly Pid[] _pids;
+    private readonly EcuAddress? _target;
     private readonly TimeSpan _interval;
 
     // Protects everything below. A thread stops as soon as it is no longer the current one.
@@ -70,11 +74,29 @@ public sealed class ObdMonitor : IDisposable
     /// The time from one reading to the next one. By default the values are read as fast as possible. If a round returns no values at all, the next one starts at the earliest after one second.
     /// </param>
     public ObdMonitor(ObdClient client, IEnumerable<Pid> pids, TimeSpan interval = default)
+        : this(client, pids, null, interval)
+    { }
+
+    /// <summary>
+    /// Creates a monitor for a single ECU. It does nothing until <see cref="Start"/> is called.
+    /// </summary>
+    /// <remarks>
+    /// The values are read like with <see cref="ObdClient.QueryMany(IEnumerable{Pid}, EcuAddress, CancellationToken)"/>.
+    /// If the address doesn't fit to the protocol of the car, the monitor doesn't stop. <see cref="ObdReadings.Exception"/> is <see cref="ObdError.NoData"/> then.
+    /// </remarks>
+    /// <param name="client">The connected client. It is not disposed by the monitor.</param>
+    /// <param name="pids">The PIDs. There can be more than six.</param>
+    /// <param name="target">The ECU, or <c>null</c> to ask all of them.</param>
+    /// <param name="interval">
+    /// The time from one reading to the next one. By default the values are read as fast as possible. If a round returns no values at all, the next one starts at the earliest after one second.
+    /// </param>
+    public ObdMonitor(ObdClient client, IEnumerable<Pid> pids, EcuAddress? target, TimeSpan interval = default)
     {
         ArgumentNullException.ThrowIfNull(client);
 
         this._client = client;
         this._pids = ObdClient.CheckMonitoring(pids, interval);
+        this._target = target;
         this._interval = interval;
     }
 
@@ -149,7 +171,7 @@ public sealed class ObdMonitor : IDisposable
             ObdReadings readings;
             try
             {
-                readings = _client.ReadRound(_pids);
+                readings = _client.ReadRound(_pids, _target);
             }
             catch (ObdException exception)
             {

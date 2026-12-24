@@ -58,7 +58,7 @@ public class MetricsTests
             client.TryQuery(Pids.VehicleSpeed, out _);
             client.QueryAll(Pids.VehicleSpeed);
             client.QueryMany(pids);
-            client.ReadRound(pids);
+            client.ReadRound(pids, null);
             client.GetSupportedPids();
             client.GetSupportedPids();
             client.Dispose();

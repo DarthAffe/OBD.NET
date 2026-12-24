@@ -131,7 +131,14 @@ monitor.Updated += (_, readings) =>
 monitor.Start();
 ```
 
-The event is raised on a thread of the monitor, so apps with a user interface have to switch to the UI thread. Without an interval, both read as fast as possible. Other queries still work in the meantime.
+The event is raised on a thread of the monitor, so apps with a user interface have to switch to the UI thread. Without an interval, both read as fast as possible. Other queries still work in the meantime. As with `QueryMany`, both can also ask a single ECU.
+
+Not everything changes at the same speed. Use one monitor for each interval, they share the client:
+
+```csharp
+using ObdMonitor fast = new(client, [Pids.EngineSpeed, Pids.VehicleSpeed]);
+using ObdMonitor slow = new(client, [Pids.EngineCoolantTemperature, Pids.IntakeAirTemperature], TimeSpan.FromSeconds(5));
+```
 
 ## Diagnostics
 ```csharp

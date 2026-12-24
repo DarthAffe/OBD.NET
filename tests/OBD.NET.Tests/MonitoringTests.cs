@@ -22,6 +22,7 @@ public class MonitoringTests
 
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
     private static readonly Pid[] Monitored = [Pids.EngineSpeed, Pids.VehicleSpeed];
+    private static readonly EcuAddress Gearbox = new(0x7E1);
 
     #endregion
 
@@ -55,15 +56,17 @@ public class MonitoringTests
     }
 
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
+    [DataRow(false, false)]
+    [DataRow(false, true)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
     [Timeout(Timeout, CooperativeCancellation = false)]
-    public async Task Keeps_the_interval(bool isAsync)
+    public async Task Keeps_the_interval(bool isAsync, bool hasTarget)
     {
         await using ObdClient client = await ObdClient.ConnectAsync(CreateAdapter());
 
         long start = Stopwatch.GetTimestamp();
-        Assert.HasCount(4, await Take(4, Monitor(client, isAsync, Monitored, TimeSpan.FromMilliseconds(150))));
+        Assert.HasCount(4, await Take(4, Monitor(client, isAsync, Monitored, TimeSpan.FromMilliseconds(150), hasTarget ? new EcuAddress(0x7E0) : null)));
 
         // Timers can be a bit too early.
         Assert.IsGreaterThan(400, Stopwatch.GetElapsedTime(start).TotalMilliseconds);
@@ -109,6 +112,86 @@ public class MonitoringTests
         Assert.IsGreaterThan(900, Stopwatch.GetElapsedTime(start).TotalMilliseconds);
         Assert.IsNull(readings[0].Exception);
         Assert.AreEqual(ObdError.NoData, Assert.ThrowsExactly<ObdException>(() => readings[0].Get(Pids.EngineOilTemperature)).Error);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    [Timeout(Timeout, CooperativeCancellation = false)]
+    public async Task Asks_a_single_ecu(bool isAsync)
+    {
+        SimulatedAdapter adapter = CreateAdapter();
+        SimulatedEcu gearbox = new(0x7E9);
+        gearbox.Values[0x0C] = [0x0F, 0xA0];
+        gearbox.Values[0x0D] = [0x33];
+        adapter.Ecus.Add(gearbox);
+        adapter.RespondTo("7E1", "221940", "7E9 04 62 19 40 5A");
+        await using ObdClient client = await ObdClient.ConnectAsync(adapter);
+        int count = adapter.Commands.Count;
+
+        ObdCommand<byte> own = new(0x22, [0x19, 0x40], "Own", 1, d => d[0], Gearbox);
+        await using IAsyncEnumerator<ObdReadings> readings = Monitor(client, isAsync, Monitored, target: Gearbox).GetAsyncEnumerator();
+        for (int i = 0; i < 5; i++)
+        {
+            Assert.IsTrue(await readings.MoveNextAsync());
+            Assert.AreEqual(new Reading<Speed>(Speed.FromKilometersPerHour(0x33), 0x7E9), readings.Current.Get(Pids.VehicleSpeed));
+            Assert.AreEqual(0x5A, (await client.QueryAsync(own)).Value);
+        }
+
+        // Nothing has to be changed between the requests.
+        Assert.AreEqual("ATSH7E1", string.Join(' ', adapter.Commands.Skip(count).Where(x => x.StartsWith("AT", StringComparison.Ordinal))));
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    [Timeout(Timeout, CooperativeCancellation = false)]
+    public async Task Tells_if_the_protocol_has_no_such_ecu(bool isAsync)
+    {
+        SimulatedAdapter adapter = CreateAdapter();
+        await using ObdClient client = await ObdClient.ConnectAsync(adapter);
+        int count = adapter.Commands.Count;
+
+        long start = Stopwatch.GetTimestamp();
+        List<ObdReadings> readings = await Take(2, Monitor(client, isAsync, Monitored, target: new EcuAddress(0x18DA10F1)));
+
+        Assert.IsGreaterThan(900, Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+        Assert.IsTrue(readings.All(x => x.Exception?.Error == ObdError.NoData));
+        Assert.AreEqual(count, adapter.Commands.Count);
+    }
+
+    // The combinations always stay the same, so the client can learn how many lines to expect.
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    [Timeout(Timeout, CooperativeCancellation = false)]
+    public async Task Can_have_several_intervals_at_the_same_time(bool isAsync)
+    {
+        SimulatedAdapter adapter = CreateAdapter();
+        await using ObdClient client = await ObdClient.ConnectAsync(adapter);
+        adapter.AnswerDelay = () => TimeSpan.FromMilliseconds(1);
+        int count = adapter.Commands.Count;
+
+        using CancellationTokenSource stop = new();
+        int fastCount = 0;
+        Task fast = Task.Run(async () =>
+        {
+            await foreach (ObdReadings readings in Monitor(client, isAsync, Monitored).WithCancellation(stop.Token))
+            {
+                Assert.IsTrue(readings.TryGet(Pids.VehicleSpeed, out _));
+                Interlocked.Increment(ref fastCount);
+            }
+        });
+
+        long start = Stopwatch.GetTimestamp();
+        List<ObdReadings> slow = await Take(4, Monitor(client, isAsync, [Pids.EngineCoolantTemperature], TimeSpan.FromMilliseconds(200)));
+        Assert.IsGreaterThan(500, Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+        Assert.IsTrue(slow.All(x => x.TryGet(Pids.EngineCoolantTemperature, out _)));
+
+        await stop.CancelAsync();
+        await Assert.ThrowsAsync<OperationCanceledException>(() => fast);
+        Assert.IsGreaterThan(slow.Count, fastCount);
+        Assert.AreEqual("0105 010C0D", string.Join(' ', adapter.Commands.Skip(count).Select(x => x.Length % 2 == 0 ? x : x[..^1]).Distinct().Order()));
     }
 
     [TestMethod]
@@ -168,6 +251,9 @@ public class MonitoringTests
         Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => client.MonitorAsync(Monitored, TimeSpan.FromMilliseconds(-1)));
         Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => client.MonitorAsync(Monitored, TimeSpan.MaxValue));
 
+        Assert.ThrowsExactly<ArgumentException>(() => client.MonitorAsync([], Gearbox));
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => client.MonitorAsync(Monitored, Gearbox, TimeSpan.MaxValue));
+
         Assert.ThrowsExactly<ArgumentNullException>(() => new ObdMonitor(null!, Monitored));
         Assert.ThrowsExactly<ArgumentNullException>(() => new ObdMonitor(client, null!));
         Assert.ThrowsExactly<ArgumentException>(() => new ObdMonitor(client, []));
@@ -179,8 +265,10 @@ public class MonitoringTests
     #region Methods - MonitorAsync
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
     [Timeout(Timeout, CooperativeCancellation = false)]
-    public async Task Can_be_cancelled_at_any_time()
+    public async Task Can_be_cancelled_at_any_time(bool hasTarget)
     {
         // While waiting for the next round.
         SimulatedAdapter adapter = CreateAdapter();
@@ -189,7 +277,7 @@ public class MonitoringTests
         {
             await Assert.ThrowsAsync<OperationCanceledException>(async () =>
             {
-                await foreach (ObdReadings _ in client.MonitorAsync(Monitored, TimeSpan.FromHours(1), source.Token))
+                await foreach (ObdReadings _ in hasTarget ? client.MonitorAsync(Monitored, new EcuAddress(0x7E0), TimeSpan.FromHours(1), source.Token) : client.MonitorAsync(Monitored, TimeSpan.FromHours(1), source.Token))
                     source.CancelAfter(50);
             });
         }
@@ -419,16 +507,16 @@ public class MonitoringTests
         return adapter;
     }
 
-    private static IAsyncEnumerable<ObdReadings> Monitor(ObdClient client, bool isAsync, Pid[] pids, TimeSpan interval = default)
-        => isAsync ? client.MonitorAsync(pids, interval) : MonitorWithEvents(client, pids, interval);
+    private static IAsyncEnumerable<ObdReadings> Monitor(ObdClient client, bool isAsync, Pid[] pids, TimeSpan interval = default, EcuAddress? target = null)
+        => !isAsync ? MonitorWithEvents(client, pids, interval, target) : target == null ? client.MonitorAsync(pids, interval) : client.MonitorAsync(pids, target, interval);
 
     // The handler waits until the values are used, so both kinds can be tested in the same way.
-    private static async IAsyncEnumerable<ObdReadings> MonitorWithEvents(ObdClient client, Pid[] pids, TimeSpan interval,
+    private static async IAsyncEnumerable<ObdReadings> MonitorWithEvents(ObdClient client, Pid[] pids, TimeSpan interval, EcuAddress? target,
                                                                           [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         using SemaphoreSlim available = new(0);
         ConcurrentQueue<ObdReadings> events = new();
-        using ObdMonitor monitor = new(client, pids, interval);
+        using ObdMonitor monitor = target == null ? new ObdMonitor(client, pids, interval) : new ObdMonitor(client, pids, target, interval);
         monitor.Updated += (_, readings) =>
         {
             events.Enqueue(readings);

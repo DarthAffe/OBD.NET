@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using OBD.NET.Commands;
 using OBD.NET.Logging;
 using OBD.NET.Protocol;
 
@@ -31,7 +32,7 @@ public sealed partial class ObdClient
     /// </para>
     /// <para>
     /// The adapter can't do anything else at the same time. Until the loop has ended, all other methods fail with <see cref="ObdError.AdapterBusy"/>, also if they are used inside of the loop.
-    /// Values that are read with <see cref="MonitorAsync"/> or an <see cref="ObdMonitor"/> pause and continue afterwards.
+    /// Values that are read with <see cref="MonitorAsync(IEnumerable{Pid}, TimeSpan, CancellationToken)"/> or an <see cref="ObdMonitor"/> pause and continue afterwards.
     /// </para>
     /// <para>
     /// A busy bus has more messages than most adapters can pass on, so use filters. The adapter only has a single one, which works best if the IDs are similar.
