@@ -1,0 +1,18 @@
+<Project>
+
+  <!-- Everything for iOS and macOS needs the workloads ios, maccatalyst and macos of .NET. The ones that are missing are left out. Set BuildApple to true to demand all of them, or to false to build none. -->
+  <PropertyGroup Condition="'$(BuildApple)' == 'true'">
+    <AppleTargetFrameworks>net10.0-ios;net10.0-maccatalyst;net10.0-macos</AppleTargetFrameworks>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(BuildApple)' == '' and Exists('$(NetCoreTargetingPackRoot)')">
+    <IosWorkload>$([System.IO.Directory]::GetDirectories('$(NetCoreTargetingPackRoot)', 'Microsoft.iOS.Sdk.net10.0_*'))</IosWorkload>
+    <MacCatalystWorkload>$([System.IO.Directory]::GetDirectories('$(NetCoreTargetingPackRoot)', 'Microsoft.MacCatalyst.Sdk.net10.0_*'))</MacCatalystWorkload>
+    <MacOSWorkload>$([System.IO.Directory]::GetDirectories('$(NetCoreTargetingPackRoot)', 'Microsoft.macOS.Sdk.net10.0_*'))</MacOSWorkload>
+
+    <AppleTargetFrameworks Condition="'$(IosWorkload)' != ''">$(AppleTargetFrameworks);net10.0-ios</AppleTargetFrameworks>
+    <AppleTargetFrameworks Condition="'$(MacCatalystWorkload)' != ''">$(AppleTargetFrameworks);net10.0-maccatalyst</AppleTargetFrameworks>
+    <AppleTargetFrameworks Condition="'$(MacOSWorkload)' != ''">$(AppleTargetFrameworks);net10.0-macos</AppleTargetFrameworks>
+  </PropertyGroup>
+
+</Project>

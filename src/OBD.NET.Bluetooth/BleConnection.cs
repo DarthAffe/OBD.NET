@@ -14,7 +14,7 @@ namespace OBD.NET.Bluetooth;
 /// </summary>
 /// <remarks>
 /// <para>
-/// This currently works on Windows and Android. Everything else throws a <see cref="PlatformNotSupportedException"/>.
+/// This currently works on Windows, Android, iOS and macOS. Everything else throws a <see cref="PlatformNotSupportedException"/>.
 /// </para>
 /// <para>
 /// Windows: the app has to target <c>net10.0-windows10.0.19041.0</c> or newer. Packaged apps also need the capability <c>bluetooth</c>.
@@ -23,6 +23,10 @@ namespace OBD.NET.Bluetooth;
 /// Android: since version 12, the app needs the permissions <c>BLUETOOTH_SCAN</c> and <c>BLUETOOTH_CONNECT</c> and has to ask the user for them.
 /// Older versions need <c>BLUETOOTH</c>, <c>BLUETOOTH_ADMIN</c> and <c>ACCESS_FINE_LOCATION</c>. The app has to ask for the last one, and the location has to be turned on in the settings.
 /// If something of this is missing, the error is <see cref="SocketError.AccessDenied"/>.
+/// </para>
+/// <para>
+/// iOS and macOS: the app has to target <c>net10.0-ios</c>, <c>net10.0-maccatalyst</c> or <c>net10.0-macos</c>, and its <c>Info.plist</c> needs the key <c>NSBluetoothAlwaysUsageDescription</c> with a text that tells the user why.
+/// The system asks the user when this is used for the first time. Without the key or the permission, the error is <see cref="SocketError.AccessDenied"/>. Mac apps with a sandbox also need the entitlement <c>com.apple.security.device.bluetooth</c>.
 /// </para>
 /// <para>
 /// Most adapters don't have to be paired. If one does, connecting fails with a <see cref="SocketException"/> with the error <see cref="SocketError.AccessDenied"/>. Pair it in the settings of the system then.
@@ -53,6 +57,7 @@ public sealed class BleConnection : ObdConnection
 
     /// <summary>
     /// Gets the id of the adapter. On Windows and Android, this is its Bluetooth address, for example <c>00:04:3E:12:34:56</c>. An app can store it to find the adapter again, but it can't be used on another kind of system.
+    /// iOS and macOS hide the address and choose an id of their own, for example <c>5B1C0E3A-6F4D-4C8E-9A57-2D0F6B8E1C34</c>. It is only known on the device that has found the adapter.
     /// </summary>
     public string Id { get; }
 
@@ -86,10 +91,17 @@ public sealed class BleConnection : ObdConnection
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
 
+#if APPLE
+        if (Guid.TryParse(id, out Guid guid))
+            this.Id = guid.ToString().ToUpperInvariant();
+        else
+            throw new ArgumentException($"'{id}' is not the id of a Bluetooth device. On iOS and macOS, it has to look like 5B1C0E3A-6F4D-4C8E-9A57-2D0F6B8E1C34. Addresses can't be used there.", nameof(id));
+#else
         if (BluetoothAddress.TryParse(id, out ulong address))
             this.Id = BluetoothAddress.Format(address);
         else
             throw new ArgumentException($"'{id}' is not the id of a Bluetooth device. It has to look like 00:04:3E:12:34:56.", nameof(id));
+#endif
 
         this.Name = string.IsNullOrWhiteSpace(name) ? this.Id : name;
         this.Profile = profile;
@@ -132,6 +144,10 @@ public sealed class BleConnection : ObdConnection
         BleScan scan = new();
         await AndroidBle.ScanAsync(scan, duration, cancellationToken).ConfigureAwait(false);
         return scan.GetConnections();
+#elif APPLE
+        BleScan scan = new();
+        await AppleBle.ScanAsync(scan, duration, cancellationToken).ConfigureAwait(false);
+        return scan.GetConnections();
 #else
         await Task.CompletedTask.ConfigureAwait(false);
         throw CreateNotSupported();
@@ -151,16 +167,24 @@ public sealed class BleConnection : ObdConnection
         return WindowsBle.ConnectAsync(Id, cancellationToken);
 #elif ANDROID
         return AndroidBle.ConnectAsync(Id, cancellationToken);
+#elif APPLE
+        return AppleBle.ConnectAsync(Id, cancellationToken);
 #else
         throw CreateNotSupported();
 #endif
     }
 
-#if !WINDOWS && !ANDROID
+#if !WINDOWS && !ANDROID && !APPLE
     private static PlatformNotSupportedException CreateNotSupported()
-        => new(OperatingSystem.IsWindows()
-                   ? "To use Bluetooth Low Energy on Windows, the app has to target net10.0-windows10.0.19041.0 or newer."
-                   : "Bluetooth Low Energy is currently only supported on Windows and Android.");
+    {
+        if (OperatingSystem.IsWindows())
+            return new PlatformNotSupportedException("To use Bluetooth Low Energy on Windows, the app has to target net10.0-windows10.0.19041.0 or newer.");
+
+        if (OperatingSystem.IsMacOS())
+            return new PlatformNotSupportedException("To use Bluetooth Low Energy on macOS, the app has to target net10.0-macos, net10.0-maccatalyst or newer.");
+
+        return new PlatformNotSupportedException("Bluetooth Low Energy is currently only supported on Windows, Android, iOS and macOS.");
+    }
 #endif
 
     #endregion

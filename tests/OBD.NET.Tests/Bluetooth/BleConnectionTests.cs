@@ -68,6 +68,12 @@ public class BleConnectionTests
         Assert.AreEqual(new Guid("00002AF1-0000-1000-8000-00805F9B34FB"), profile.Write);
     }
 
+    [TestMethod]
+    [DataRow("FFF0", "0000FFF0-0000-1000-8000-00805F9B34FB")]
+    [DataRow("1234FFF0", "1234FFF0-0000-1000-8000-00805F9B34FB")]
+    [DataRow("6E400001-B5A3-F393-E0A9-E50E24DCCA9E", "6E400001-B5A3-F393-E0A9-E50E24DCCA9E")]
+    public void Reads_shortened_ids(string id, string expected) => Assert.AreEqual(new Guid(expected), BleSerialProfile.ParseId(id));
+
     // The ids as the manufacturers or their users have published them.
     [TestMethod]
     [DataRow(0, "0000FFF0-0000-1000-8000-00805F9B34FB", "0000FFF1-0000-1000-8000-00805F9B34FB", "0000FFF2-0000-1000-8000-00805F9B34FB")]
@@ -81,7 +87,9 @@ public class BleConnectionTests
     public async Task Tells_what_is_needed_to_use_it()
     {
         BleConnection connection = new(Address);
-        string expected = OperatingSystem.IsWindows() ? "net10.0-windows10.0.19041.0" : "only supported on Windows and Android";
+        string expected = OperatingSystem.IsWindows() ? "net10.0-windows10.0.19041.0"
+                          : OperatingSystem.IsMacOS() ? "net10.0-macos"
+                          : "only supported on Windows, Android, iOS and macOS";
 
         Assert.Contains(expected, Assert.ThrowsExactly<PlatformNotSupportedException>(() => ObdClient.Connect(connection)).Message);
         Assert.Contains(expected, (await Assert.ThrowsExactlyAsync<PlatformNotSupportedException>(() => ObdClient.ConnectAsync(connection))).Message);

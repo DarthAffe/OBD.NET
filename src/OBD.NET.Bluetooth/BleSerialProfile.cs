@@ -57,5 +57,10 @@ public sealed record BleSerialProfile(Guid Service, Guid Notify, Guid Write)
     // All short ids are part of this one, which Bluetooth defines.
     private static Guid ToGuid(ushort id) => new(id, 0x0000, 0x1000, 0x80, 0x00, 0x00, 0x80, 0x5F, 0x9B, 0x34, 0xFB);
 
+    /// <summary>
+    /// Reads an id that may be shortened, as it is on iOS and macOS.
+    /// </summary>
+    internal static Guid ParseId(string id) => Guid.Parse(id.Length <= 8 ? $"{id.PadLeft(8, '0')}-0000-1000-8000-00805F9B34FB" : id);
+
     #endregion
 }

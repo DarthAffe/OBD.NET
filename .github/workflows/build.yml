@@ -15,9 +15,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
 
-    # The build for Android has a job of its own, so that it doesn't depend on what is installed on these computers.
+    # The builds for Android and Apple have jobs of their own, so that they don't depend on what is installed on these computers.
     env:
       BuildAndroid: false
+      BuildApple: false
 
     strategy:
       fail-fast: false
@@ -49,6 +50,7 @@ jobs:
 
     env:
       BuildAndroid: true
+      BuildApple: false
 
     steps:
       - name: Checkout
@@ -65,3 +67,28 @@ jobs:
       # This also builds the library for Android.
       - name: Build
         run: dotnet build samples/OBD.NET.AndroidSample -c Release -p:JavaSdkDirectory="$JAVA_HOME_21_X64"
+
+  # Only an app needs a Mac. The library can be built on Windows, which doesn't depend on the version of Xcode.
+  apple:
+    name: apple
+    runs-on: windows-latest
+    timeout-minutes: 15
+
+    env:
+      BuildAndroid: false
+      BuildApple: true
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 11.0.x
+
+      - name: Install the workloads for iOS and macOS
+        run: dotnet workload install ios maccatalyst macos
+
+      - name: Build
+        run: dotnet build src/OBD.NET.Bluetooth -c Release
