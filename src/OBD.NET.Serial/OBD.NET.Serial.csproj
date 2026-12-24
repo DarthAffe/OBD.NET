@@ -5,6 +5,9 @@
 
     <IsAotCompatible>true</IsAotCompatible>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
+
+    <Description>Serial connection for OBD.NET: USB adapters, and paired Bluetooth adapters that have a serial port.</Description>
+    <PackageTags>$(PackageTags) serial usb</PackageTags>
   </PropertyGroup>
 
   <ItemGroup>

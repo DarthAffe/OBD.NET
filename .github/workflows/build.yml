@@ -5,6 +5,8 @@ on:
     branches: ['**']
   pull_request:
   workflow_dispatch:
+  # Used to publish.
+  workflow_call:
 
 permissions:
   contents: read
@@ -68,14 +70,15 @@ jobs:
       - name: Build
         run: dotnet build samples/OBD.NET.AndroidSample -c Release -p:JavaSdkDirectory="$JAVA_HOME_21_X64"
 
-  # Only an app needs a Mac. The library can be built on Windows, which doesn't depend on the version of Xcode.
-  apple:
-    name: apple
+  # Builds the library for all systems. Only an app for iOS or macOS needs a Mac, the library can be built on Windows, which doesn't depend on the version of Xcode.
+  packages:
+    name: packages
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
 
+    # Fails if a workload is missing, so that no system can be left out by accident.
     env:
-      BuildAndroid: false
+      BuildAndroid: true
       BuildApple: true
 
     steps:
@@ -87,8 +90,19 @@ jobs:
         with:
           dotnet-version: 11.0.x
 
-      - name: Install the workloads for iOS and macOS
-        run: dotnet workload install ios maccatalyst macos
+      - name: Install the workloads for Android, iOS and macOS
+        run: dotnet workload install android ios maccatalyst macos
 
-      - name: Build
-        run: dotnet build src/OBD.NET.Bluetooth -c Release
+      - name: Pack
+        shell: bash
+        run: |
+          for project in OBD.NET OBD.NET.Serial OBD.NET.Tcp OBD.NET.Bluetooth; do
+            dotnet pack "src/$project" -c Release -o packages -p:JavaSdkDirectory="$JAVA_HOME_21_X64"
+          done
+
+      - name: Upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: packages
+          path: packages
+          if-no-files-found: error

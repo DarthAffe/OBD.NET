@@ -1,0 +1,22 @@
+<Project>
+
+  <PropertyGroup>
+    <PackageReadmePath>$(MSBuildProjectExtensionsPath)README.md</PackageReadmePath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="$(PackageReadmePath)" Pack="true" PackagePath="\" Visible="false" />
+  </ItemGroup>
+
+  <!-- Links to files of the repository don't work on nuget.org, so they have to point to GitHub. -->
+  <Target Name="CreatePackageReadme" BeforeTargets="GenerateNuspec">
+    <PropertyGroup>
+      <RepositoryFilesUrl>$(RepositoryUrl)/blob/v$(PackageVersion)/</RepositoryFilesUrl>
+      <PackageReadme>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)..\README.md'))</PackageReadme>
+      <PackageReadme>$(PackageReadme.Replace('](samples/', ']($(RepositoryFilesUrl)samples/').Replace('](LICENSE)', ']($(RepositoryFilesUrl)LICENSE)'))</PackageReadme>
+    </PropertyGroup>
+
+    <WriteLinesToFile File="$(PackageReadmePath)" Lines="$([MSBuild]::Escape($(PackageReadme)))" Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
+
+</Project>

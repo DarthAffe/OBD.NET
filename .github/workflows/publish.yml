@@ -1,0 +1,59 @@
+name: Publish
+
+# Publishes the packages to nuget.org. The tag has to be the version in src/Directory.Build.props with a v in front, such as v2.0.0.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: ./.github/workflows/build.yml
+
+  publish:
+    name: publish
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    # Allows to log in to nuget.org without a stored key: https://learn.microsoft.com/nuget/nuget-org/trusted-publishing
+    permissions:
+      id-token: write
+
+    steps:
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 11.0.x
+
+      - name: Download the packages
+        uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: packages
+
+      - name: Check that all packages have the version of the tag
+        run: |
+          for package in OBD.NET OBD.NET.Serial OBD.NET.Tcp OBD.NET.Bluetooth; do
+            for extension in nupkg snupkg; do
+              file="packages/$package.${GITHUB_REF_NAME#v}.$extension"
+              if [ ! -f "$file" ]; then
+                echo "::error::$file is missing. The tag has to match the version in src/Directory.Build.props."
+                exit 1
+              fi
+            done
+          done
+
+      - name: Log in to nuget.org
+        id: login
+        uses: NuGet/login@v1
+        with:
+          user: DarthAffe
+
+      # Also pushes the symbols. Packages that were already published are skipped, so this can be repeated after a failure.
+      - name: Publish
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: dotnet nuget push "packages/*.nupkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate

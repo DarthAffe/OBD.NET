@@ -27,6 +27,9 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <IsAotCompatible>true</IsAotCompatible>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
+
+    <Description>Bluetooth connection for OBD.NET: adapters with classic Bluetooth on Windows, Linux and Android, and experimental support for Bluetooth Low Energy on Windows, Android, iOS and macOS.</Description>
+    <PackageTags>$(PackageTags) bluetooth ble</PackageTags>
   </PropertyGroup>
 
   <ItemGroup Condition="'$(TargetPlatformIdentifier)' != 'android'">

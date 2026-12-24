@@ -1,0 +1,29 @@
+<Project>
+
+  <Import Project="..\Directory.Build.props" />
+
+  <!-- Everything the packages have in common. -->
+  <PropertyGroup>
+    <!-- To publish, push a tag with the same version, such as v2.0.0. -->
+    <Version>2.0.0-preview.1</Version>
+
+    <Authors>DarthAffe</Authors>
+    <Copyright>Copyright (c) 2026 DarthAffe</Copyright>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/DarthAffe/OBD.NET</PackageProjectUrl>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageTags>obd obd2 obd-ii elm327 stn car vehicle diagnostics</PackageTags>
+    <RepositoryUrl>https://github.com/DarthAffe/OBD.NET</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+
+    <!-- Allows to step into the library while debugging. -->
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
+    <ContinuousIntegrationBuild Condition="'$(GITHUB_ACTIONS)' == 'true'">true</ContinuousIntegrationBuild>
+
+    <!-- Finds differences between the builds for the single frameworks and systems. -->
+    <EnablePackageValidation>true</EnablePackageValidation>
+  </PropertyGroup>
+
+</Project>

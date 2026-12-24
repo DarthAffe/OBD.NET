@@ -2,6 +2,7 @@
   <Folder Name="/Solution Items/">
     <File Path=".editorconfig" />
     <File Path="Android.props" />
+    <File Path="Apple.props" />
     <File Path="Directory.Build.props" />
     <File Path="LICENSE" />
     <File Path="README.md" />
@@ -13,6 +14,8 @@
     <Project Path="samples/OBD.NET.ConsoleSample/OBD.NET.ConsoleSample.csproj" />
   </Folder>
   <Folder Name="/src/">
+    <File Path="src/Directory.Build.props" />
+    <File Path="src/Directory.Build.targets" />
     <Project Path="src/OBD.NET.Bluetooth/OBD.NET.Bluetooth.csproj" />
     <Project Path="src/OBD.NET.Serial/OBD.NET.Serial.csproj" />
     <Project Path="src/OBD.NET.Tcp/OBD.NET.Tcp.csproj" />

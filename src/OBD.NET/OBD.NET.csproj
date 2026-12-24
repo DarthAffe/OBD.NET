@@ -5,6 +5,8 @@
 
     <IsAotCompatible>true</IsAotCompatible>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
+
+    <Description>Reads OBD-II data from a car through an ELM327- or STN-based adapter: live values, trouble codes, freeze frames, test results and vehicle information. Needs one of the packages for the connection, such as OBD.NET.Serial, or an own one.</Description>
   </PropertyGroup>
 
   <!-- Part of .NET itself since .NET 11. -->

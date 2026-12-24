@@ -5,6 +5,9 @@
 
     <IsAotCompatible>true</IsAotCompatible>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
+
+    <Description>WiFi connection for OBD.NET: adapters that are reached through TCP.</Description>
+    <PackageTags>$(PackageTags) wifi tcp</PackageTags>
   </PropertyGroup>
 
   <ItemGroup>
