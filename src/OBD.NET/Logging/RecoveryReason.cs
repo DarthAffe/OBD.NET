@@ -18,5 +18,10 @@ internal enum RecoveryReason
     /// <summary>
     /// The adapter has lost the car and has to connect to it again.
     /// </summary>
-    CarLost
+    CarLost,
+
+    /// <summary>
+    /// The CAN bus had more messages than the adapter could pass on, so it has to start listening again.
+    /// </summary>
+    MessagesLost
 }

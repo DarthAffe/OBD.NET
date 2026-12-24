@@ -94,6 +94,9 @@ internal static partial class ObdLog
     [LoggerMessage(40, LogLevel.Error, "A handler of the event ObdMonitor.Updated has thrown an exception.")]
     public static partial void HandlerFailed(ILogger logger, Exception exception);
 
+    [LoggerMessage(41, LogLevel.Warning, "The CAN bus has more messages than the adapter can pass on. Some are lost, so use filters.")]
+    public static partial void MessagesLost(ILogger logger);
+
     #endregion
 
     #region Methods - Raw traffic

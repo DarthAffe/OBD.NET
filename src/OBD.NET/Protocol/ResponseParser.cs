@@ -107,7 +107,7 @@ internal static class ResponseParser
     }
 
     // Uses Contains, because some messages can have a prefix or follow the damaged data they belong to.
-    private static ObdError? GetError(ReadOnlySpan<byte> line)
+    internal static ObdError? GetError(ReadOnlySpan<byte> line)
     {
         if (Contains(line, "LV RESET"u8) || Contains(line, "ELM327"u8) || Contains(line, "ERR94"u8))
             return ObdError.AdapterReset;

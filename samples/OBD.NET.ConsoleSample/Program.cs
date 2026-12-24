@@ -62,6 +62,7 @@ try
     await ShowTroubleCodes(client, stop.Token);
     await ShowFreezeFrames(client, stop.Token);
     await ShowTestResults(client, stop.Token);
+    await ShowCanMessages(client, stop.Token);
     await ShowLiveValues(client, pids, stop.Token);
     return 0;
 }
@@ -243,6 +244,42 @@ static async Task ShowTestResults(ObdClient client, CancellationToken cancellati
     {
         Console.WriteLine($"On-board tests: {(exception.Error is ObdError.NoData or ObdError.Rejected ? "not supported" : $"failed ({exception.Error})")}");
     }
+
+    Console.WriteLine();
+}
+
+// Listens for a moment to what the ECUs send to each other. Many cars don't show this at the diagnostic connector, and its meaning is only known to the manufacturer.
+static async Task ShowCanMessages(ObdClient client, CancellationToken cancellationToken)
+{
+    if (client.Protocol < ObdProtocol.Can11Bit500K)
+        return;
+
+    int count = 0;
+    int gapCount = 0;
+    SortedDictionary<uint, CanFrame> lastFrames = [];
+    using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+    timeout.CancelAfter(TimeSpan.FromSeconds(3));
+    try
+    {
+        await foreach (CanFrame frame in client.MonitorCanAsync(cancellationToken: timeout.Token))
+        {
+            count++;
+            gapCount += frame.FollowsGap ? 1 : 0;
+            lastFrames[frame.Id] = frame;
+        }
+    }
+    catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+    {
+        // The time is over.
+    }
+    catch (ObdException exception) when (exception.Error != ObdError.ConnectionLost)
+    {
+        Console.WriteLine($"Listening to the CAN bus failed ({exception.Error}).");
+    }
+
+    Console.WriteLine($"CAN messages in 3 seconds: {count} with {lastFrames.Count} different IDs, {gapCount} gaps");
+    foreach (CanFrame frame in lastFrames.Values)
+        Console.WriteLine($"  {frame}");
 
     Console.WriteLine();
 }

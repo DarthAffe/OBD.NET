@@ -30,6 +30,7 @@ internal sealed class SimulatedAdapter : ObdConnection
     private readonly HashSet<string> _heldCommands = [];
     private readonly HashSet<string> _lostCommands = [];
     private readonly List<string> _commands = [];
+    private readonly Queue<string[]> _busMessages = [];
     private readonly StringBuilder _input = new();
 
     private SimulatedStream? _stream;
@@ -41,6 +42,11 @@ internal sealed class SimulatedAdapter : ObdConnection
     private string? _flowControlHeader;
     private string? _flowControlData;
     private bool _hasFlowControl;
+    private uint? _canMask;
+    private uint? _canFilter;
+    private bool _isAutoFormatting = true;
+    private bool _isFilterOutdated;
+    private bool _areSpacesOff;
     private bool _isBusy;
     private int _executionCount;
     private int _receivedCount;
@@ -181,6 +187,16 @@ internal sealed class SimulatedAdapter : ObdConnection
     }
 
     /// <summary>
+    /// Sets the lines the adapter sends the next time it listens to the bus. Afterwards it continues to listen, except if the last line is an error.
+    /// Can be called several times. The first line that is not a message is sent without a filter, as well as everything after it.
+    /// </summary>
+    public void Monitor(params string[] lines)
+    {
+        lock (_lock)
+            _busMessages.Enqueue(lines);
+    }
+
+    /// <summary>
     /// Behaves as if the power was gone for a moment. All settings are lost, so there are also no headers until they are turned on again.
     /// </summary>
     public void Restart(string? banner)
@@ -312,6 +328,12 @@ internal sealed class SimulatedAdapter : ObdConnection
         if (_heldCommands.Contains(command))
             return;
 
+        if ((command == "ATMA") && !_answers.ContainsKey(command) && !_singleAnswers.ContainsKey(command))
+        {
+            StartMonitoring();
+            return;
+        }
+
         StringBuilder output = new();
         foreach (string line in GetAnswer(command).Take(limit))
             output.Append(line).Append(LineEnd);
@@ -323,6 +345,34 @@ internal sealed class SimulatedAdapter : ObdConnection
             Send(output.ToString());
         else
             _ = SendLaterAsync(output.ToString(), delay, _executionCount);
+    }
+
+    private void StartMonitoring()
+    {
+        if (!_busMessages.TryDequeue(out string[]? lines))
+            return;
+
+        StringBuilder output = new();
+        bool isMessage = true;
+        foreach (string line in lines)
+        {
+            // The ID is everything in front of the first space, as with the real adapter if the spaces are on. Extended IDs are written without spaces here.
+            string[] parts = line.Split(' ', 2);
+            isMessage &= (parts[0].Length is 3 or 8) && parts[0].All(char.IsAsciiHexDigit);
+
+            // Without an own filter some adapters only pass on the answers to OBD requests.
+            uint id = isMessage ? Convert.ToUInt32(parts[0], 16) : 0;
+            if (isMessage && (((id ^ (_canFilter ?? 0x7E8)) & (_canMask ?? 0x7F8)) != 0))
+                continue;
+
+            string text = isMessage && _areSpacesOff ? line.Replace(" ", "", StringComparison.Ordinal) : line;
+            output.Append(isMessage && _isAutoFormatting ? $"{text} <DATA ERROR" : text).Append(LineEnd);
+        }
+
+        if (!isMessage)
+            output.Append(LineEnd).Append('>');
+
+        Send(output.ToString());
     }
 
     private async Task SendLaterAsync(string text, TimeSpan delay, int execution)
@@ -346,6 +396,10 @@ internal sealed class SimulatedAdapter : ObdConnection
             if (isRequest)
                 lines = Receive(lines);
         }
+
+        // The settings for listening make requests impossible.
+        if (isRequest && (!_isAutoFormatting || _isFilterOutdated || (_canMask != null)))
+            return ["NO DATA"];
 
         if (lines != null)
             return _areHeadersMissing ? [.. lines.Select(x => x.StartsWith("7E", StringComparison.Ordinal) ? x[7..] : x)] : lines;
@@ -404,6 +458,10 @@ internal sealed class SimulatedAdapter : ObdConnection
             case "I":
                 return [Version];
 
+            // Only used if the test has set an answer.
+            case "MA":
+                return ["?"];
+
             case "RV":
                 return ["12.6V"];
 
@@ -425,11 +483,22 @@ internal sealed class SimulatedAdapter : ObdConnection
                 _areHeadersMissing = false;
                 return ["OK"];
 
-            case "H0" or "D0" or "D1" or "S0" or "S1" or "M0" or "M1" or "AL" or "PC" or "AT0" or "AT1" or "AT2":
+            case "S0" or "S1":
+                _areSpacesOff = setting == "S0";
+                return ["OK"];
+
+            case "CAF0" or "CAF1":
+                _isAutoFormatting = setting == "CAF1";
+                return ["OK"];
+
+            case "H0" or "D0" or "D1" or "CSM1" or "M0" or "M1" or "AL" or "PC" or "AT0" or "AT1" or "AT2":
                 return ["OK"];
 
             default:
                 // Protocol and timeout, for example SP6, TPA6 and ST32.
+                if (setting.StartsWith("TP", StringComparison.Ordinal) && (_canMask == null))
+                    _isFilterOutdated = false;
+
                 return (setting.Length > 2) && (setting[..2] is "SP" or "TP" or "ST") && setting[2..].All(char.IsAsciiHexDigit) ? ["OK"] : null;
         }
     }
@@ -449,7 +518,25 @@ internal sealed class SimulatedAdapter : ObdConnection
         if (setting.StartsWith("CRA", StringComparison.Ordinal))
         {
             _filter = setting.Length > 3 ? setting[3..] : CanResetFilter ? null : _filter;
+            if (CanResetFilter && (_canMask != null))
+            {
+                // The default filter only comes back with the protocol.
+                _canMask = null;
+                _canFilter = null;
+                _isFilterOutdated = true;
+            }
+
             return CanResetFilter || (setting.Length > 3);
+        }
+
+        if ((setting.Length is 5 or 10) && (setting[..2] is "CM" or "CF") && setting[2..].All(char.IsAsciiHexDigit))
+        {
+            if (setting.StartsWith("CM", StringComparison.Ordinal))
+                _canMask = Convert.ToUInt32(setting[2..], 16);
+            else
+                _canFilter = Convert.ToUInt32(setting[2..], 16);
+
+            return true;
         }
 
         if (setting.StartsWith("FCSH", StringComparison.Ordinal))
@@ -477,6 +564,11 @@ internal sealed class SimulatedAdapter : ObdConnection
         _flowControlHeader = null;
         _flowControlData = null;
         _hasFlowControl = false;
+        _canMask = null;
+        _canFilter = null;
+        _isAutoFormatting = true;
+        _isFilterOutdated = false;
+        _areSpacesOff = false;
         _isEchoOn = true;
         _isLinefeedOn = false;
     }

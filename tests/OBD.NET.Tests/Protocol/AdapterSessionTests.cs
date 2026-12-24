@@ -218,6 +218,36 @@ public class AdapterSessionTests
         Assert.IsEmpty(adapter.Commands);
     }
 
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    [Timeout(Timeout, CooperativeCancellation = false)]
+    public async Task Listens_until_the_next_command(bool isAsync)
+    {
+        SimulatedAdapter adapter = new();
+        adapter.Monitor("7E8 01");
+        await using AdapterSession session = new(adapter.Open(), NullLogger.Instance);
+
+        // As always, the first command is only sent if the adapter is idle.
+        LineQueue lines = isAsync ? await session.ListenAsync("ATMA"u8.ToArray()) : session.Listen("ATMA"u8);
+        Assert.AreEqual("ATI ATMA", string.Join(' ', adapter.Commands));
+        for (int i = 0; i < 2; i++)
+            Assert.IsNotNull(await lines.ReadAsync(true, CancellationToken.None));
+
+        Assert.AreEqual("OK\r\r", await Send(session, "ATE0", isAsync));
+        Assert.IsNull(await lines.ReadAsync(true, CancellationToken.None));
+
+        // Also if the adapter doesn't react.
+        lines = isAsync ? await session.ListenAsync("ATMA"u8.ToArray()) : session.Listen("ATMA"u8);
+        adapter.IsSilent = true;
+        Task<string> answer = Task.Factory.StartNew(() => Send(session, "ATE0", isAsync), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap();
+        Assert.IsNull(await lines.ReadAsync(true, CancellationToken.None));
+        Assert.IsFalse(answer.IsCompleted);
+
+        adapter.IsSilent = false;
+        Assert.AreEqual("OK\r\r", await answer);
+    }
+
     private static async Task<string> Send(AdapterSession session, string command, bool isAsync)
     {
         byte[] bytes = Encoding.UTF8.GetBytes(command);

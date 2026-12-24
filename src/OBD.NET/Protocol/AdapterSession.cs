@@ -63,6 +63,7 @@ internal sealed class AdapterSession : IDisposable, IAsyncDisposable
     private readonly Lock _lock = new();
     private readonly ArrayBufferWriter<byte> _received = new();
     private TaskCompletionSource<ReadOnlyMemory<byte>>? _pending;
+    private LineQueue? _lines;
     private SessionState _state = SessionState.Unknown;
     private Exception? _error;
     private bool _isDisposed;
@@ -164,6 +165,69 @@ internal sealed class AdapterSession : IDisposable, IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Sends a command the adapter answers until it is interrupted, which is done by the next command. Blocks until it is sent.
+    /// </summary>
+    /// <param name="command">The command, without the carriage return at the end.</param>
+    /// <param name="cancellationToken">Stops waiting for other requests.</param>
+    /// <returns>The lines the adapter sends. They end when the adapter stops by itself or gets another command.</returns>
+    /// <exception cref="ObdException">The adapter doesn't respond, or the connection is lost.</exception>
+    /// <exception cref="ObjectDisposedException">The session is disposed.</exception>
+    /// <exception cref="OperationCanceledException">The <paramref name="cancellationToken"/> was cancelled.</exception>
+    public LineQueue Listen(ReadOnlySpan<byte> command, CancellationToken cancellationToken = default)
+    {
+        byte[] request = CreateRequest(command);
+
+        _turn.Wait(cancellationToken);
+        try
+        {
+            Synchronize(cancellationToken);
+
+            LineQueue lines = BeginListening();
+            Write(request);
+            return lines;
+        }
+        finally
+        {
+            _turn.Release();
+        }
+    }
+
+    /// <summary>
+    /// Sends a command the adapter answers until it is interrupted, which is done by the next command.
+    /// </summary>
+    /// <inheritdoc cref="Listen"/>
+    public Task<LineQueue> ListenAsync(ReadOnlySpan<byte> command, CancellationToken cancellationToken = default) => ListenAsync(CreateRequest(command), cancellationToken);
+
+    private async Task<LineQueue> ListenAsync(byte[] request, CancellationToken cancellationToken)
+    {
+        await _turn.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await SynchronizeAsync(cancellationToken).ConfigureAwait(false);
+
+            LineQueue lines = BeginListening();
+            await WriteAsync(request).ConfigureAwait(false);
+            return lines;
+        }
+        finally
+        {
+            _turn.Release();
+        }
+    }
+
+    // This has to happen before anything is written, because the first line can arrive before the write returns.
+    private LineQueue BeginListening()
+    {
+        lock (_lock)
+        {
+            ThrowIfClosed();
+
+            _state = SessionState.Listening;
+            return _lines = new LineQueue();
+        }
+    }
+
     private static byte[] CreateRequest(ReadOnlySpan<byte> command)
     {
         // A control character could end the command early, and the adapter would answer twice.
@@ -207,12 +271,8 @@ internal sealed class AdapterSession : IDisposable, IAsyncDisposable
     {
         ThrowIfClosed();
 
-        if (State == SessionState.PromptMissing)
-        {
-            ObdLog.Interrupting(_logger);
-            Metrics.AddRecovery(RecoveryReason.AnswerMissing);
+        if (NeedsInterrupt())
             Exchange(Interrupt, InterruptTimeout, cancellationToken);
-        }
 
         if (State == SessionState.Ready)
             return;
@@ -238,12 +298,8 @@ internal sealed class AdapterSession : IDisposable, IAsyncDisposable
     {
         ThrowIfClosed();
 
-        if (State == SessionState.PromptMissing)
-        {
-            ObdLog.Interrupting(_logger);
-            Metrics.AddRecovery(RecoveryReason.AnswerMissing);
+        if (NeedsInterrupt())
             await ExchangeAsync(Interrupt, InterruptTimeout, cancellationToken).ConfigureAwait(false);
-        }
 
         if (State == SessionState.Ready)
             return;
@@ -261,6 +317,17 @@ internal sealed class AdapterSession : IDisposable, IAsyncDisposable
             }
 
         throw CreateTimeoutException("The adapter does not stop sending data.", default);
+    }
+
+    private bool NeedsInterrupt()
+    {
+        SessionState state = State;
+        if (state != SessionState.PromptMissing)
+            return state == SessionState.Listening;
+
+        ObdLog.Interrupting(_logger);
+        Metrics.AddRecovery(RecoveryReason.AnswerMissing);
+        return true;
     }
 
     #endregion
@@ -321,6 +388,10 @@ internal sealed class AdapterSession : IDisposable, IAsyncDisposable
         lock (_lock)
         {
             ThrowIfClosed();
+
+            // Nobody listens anymore. What still arrives belongs to this exchange.
+            _lines?.Complete();
+            _lines = null;
 
             // The missing prompt has arrived in the meantime. An idle adapter doesn't react to the interrupt, so there won't be another one.
             if ((data == Interrupt) && (_state == SessionState.Ready))
@@ -428,14 +499,20 @@ internal sealed class AdapterSession : IDisposable, IAsyncDisposable
                 {
                     _pending?.TrySetResult(_received.WrittenSpan.ToArray());
                     _pending = null;
+                    _lines?.Complete();
 
                     // Late, but the adapter is idle now.
-                    if (_state == SessionState.PromptMissing)
+                    if (_state is SessionState.PromptMissing or SessionState.Listening)
                         _state = SessionState.Ready;
                 }
                 // Data nobody has asked for is dropped. The datasheet also warns that the adapter may insert zeros that don't belong to the answer.
-                else if ((_pending != null) && (value != 0))
-                    _received.Write([value]);
+                else if (value != 0)
+                {
+                    if (_lines != null)
+                        _lines.Add(value);
+                    else if (_pending != null)
+                        _received.Write([value]);
+                }
             }
         }
     }
@@ -503,6 +580,9 @@ internal sealed class AdapterSession : IDisposable, IAsyncDisposable
 
     private void FailPending()
     {
+        _lines?.Fail(CreateClosedException());
+        _lines = null;
+
         if ((_pending == null) || !_pending.TrySetException(CreateClosedException()))
             return;
 
@@ -553,6 +633,11 @@ internal sealed class AdapterSession : IDisposable, IAsyncDisposable
         /// The last command was not answered in time. Exactly one prompt is missing.
         /// </summary>
         PromptMissing,
+
+        /// <summary>
+        /// The adapter sends lines until it is interrupted or stops by itself. Exactly one prompt is missing.
+        /// </summary>
+        Listening,
 
         /// <summary>
         /// The adapter waits for a command.

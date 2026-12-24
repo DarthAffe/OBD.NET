@@ -53,7 +53,7 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
     /// <item><term><c>obd.client.operations</c></term><description>The number of completed operations.</description></item>
     /// <item><term><c>obd.client.operation.duration</c></term><description>How many seconds they took, including the time they waited for others.</description></item>
     /// <item><term><c>obd.client.recoveries</c></term><description>
-    /// The number of problems the client has dealt with itself. The tag <c>obd.recovery.reason</c> is <c>AnswerMissing</c> after a timeout or cancelling, <c>AdapterRestarted</c> or <c>CarLost</c>.
+    /// The number of problems the client has dealt with itself. The tag <c>obd.recovery.reason</c> is <c>AnswerMissing</c> after a timeout or cancelling, <c>AdapterRestarted</c>, <c>CarLost</c>, or <c>MessagesLost</c> while listening to the CAN bus.
     /// </description></item>
     /// </list>
     /// <para>
@@ -101,6 +101,9 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
     private bool _needsSetup = true;
     private bool _canDetectRestart;
     private bool _isResponding;
+
+    // Between its commands the one who listens to the CAN bus doesn't hold the turn.
+    private bool _isListening;
 
     // The ECU the adapter currently sends requests to, or null for all of them.
     private EcuAddress? _target;
@@ -215,17 +218,7 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
     // Brings the adapter into a known state and connects it to the car. This is also needed after the adapter has restarted or lost the car.
     private async ValueTask SetUpAsync(bool isAsync, CancellationToken cancellationToken)
     {
-        _needsSetup = true;
-        _answerCounter.Clear();
-        _target = null;
-
-        await SendSettingAsync(DefaultsCommand, isAsync, cancellationToken).ConfigureAwait(false);
-        foreach (byte[] command in OptionalCommands)
-            await SendAsync(command, SettingTimeout, isAsync, cancellationToken).ConfigureAwait(false);
-
-        // Without headers nobody knows which ECU has answered. This is also the first command that should have no echo.
-        await SendSettingAsync(HeadersCommand, isAsync, cancellationToken).ConfigureAwait(false);
-        _canDetectRestart = !_session.HasEchoed;
+        await ResetSettingsAsync(isAsync, cancellationToken).ConfigureAwait(false);
 
         // TP doesn't save the protocol permanently, unlike SP.
         await SendSettingAsync(Encoding.ASCII.GetBytes($"ATTP{(int)_options.Protocol:X}"), isAsync, cancellationToken).ConfigureAwait(false);
@@ -248,6 +241,22 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
 
         _needsSetup = false;
         ObdLog.CarConnected(_logger, Protocol);
+    }
+
+    // Turns on everything the parsers need. Nothing is sent to the car.
+    private async ValueTask ResetSettingsAsync(bool isAsync, CancellationToken cancellationToken)
+    {
+        _needsSetup = true;
+        _answerCounter.Clear();
+        _target = null;
+
+        await SendSettingAsync(DefaultsCommand, isAsync, cancellationToken).ConfigureAwait(false);
+        foreach (byte[] command in OptionalCommands)
+            await SendAsync(command, SettingTimeout, isAsync, cancellationToken).ConfigureAwait(false);
+
+        // Without headers nobody knows which ECU has answered. This is also the first command that should have no echo.
+        await SendSettingAsync(HeadersCommand, isAsync, cancellationToken).ConfigureAwait(false);
+        _canDetectRestart = !_session.HasEchoed;
     }
 
     private async ValueTask SendSettingAsync(byte[] command, bool isAsync, CancellationToken cancellationToken)
@@ -554,6 +563,17 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
     {
         ObjectDisposedException.ThrowIf(_isDisposed, this);
 
+        await EnterWhileListeningAsync(isAsync, cancellationToken).ConfigureAwait(false);
+        if (!_isListening)
+            return;
+
+        _turn.Exit();
+        throw new ObdException(ObdError.AdapterBusy, "The adapter listens to the CAN bus and can't do anything else until this has ended.");
+    }
+
+    // Only for the one who listens.
+    private async ValueTask EnterWhileListeningAsync(bool isAsync, CancellationToken cancellationToken)
+    {
         if (isAsync)
             await _turn.EnterAsync(Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false);
         else

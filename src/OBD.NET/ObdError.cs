@@ -71,5 +71,10 @@ public enum ObdError
     /// <summary>
     /// The answer doesn't belong to the request or can't be understood.
     /// </summary>
-    UnexpectedResponse
+    UnexpectedResponse,
+
+    /// <summary>
+    /// The adapter is used by <see cref="ObdClient.MonitorCan"/> and can't handle other requests until this has ended.
+    /// </summary>
+    AdapterBusy
 }
