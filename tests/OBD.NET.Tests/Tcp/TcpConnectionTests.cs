@@ -91,10 +91,8 @@ public class TcpConnectionTests
     [DataRow(true)]
     public async Task Fails_if_nothing_listens(bool isAsync)
     {
-        // Reserves the port without listening to it.
-        using Socket socket = new(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-        socket.Bind(new IPEndPoint(IPAddress.Loopback, 0));
-        TcpConnection connection = new(Host, ((IPEndPoint)socket.LocalEndPoint!).Port);
+        using RefusingEndPoint endPoint = new();
+        TcpConnection connection = new(Host, endPoint.Address.Port);
 
         SocketException exception = await Assert.ThrowsExactlyAsync<SocketException>(() => Connect(connection, isAsync));
         Assert.AreEqual(SocketError.ConnectionRefused, exception.SocketErrorCode);

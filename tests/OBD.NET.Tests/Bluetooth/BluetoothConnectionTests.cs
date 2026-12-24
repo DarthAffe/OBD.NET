@@ -158,12 +158,10 @@ public class BluetoothConnectionTests
     [Timeout(Timeout, CooperativeCancellation = false)]
     public void Fails_with_the_error_of_the_system()
     {
-        // Reserves the port without listening to it.
-        using Socket reserved = CreateSocket();
-        reserved.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        using RefusingEndPoint endPoint = new();
         Socket socket = CreateSocket();
 
-        SocketException exception = Assert.ThrowsExactly<SocketException>(() => BluetoothSocket.Connect(socket, reserved.LocalEndPoint!, TimeSpan.FromSeconds(10)));
+        SocketException exception = Assert.ThrowsExactly<SocketException>(() => BluetoothSocket.Connect(socket, endPoint.Address, TimeSpan.FromSeconds(10)));
 
         Assert.AreEqual(SocketError.ConnectionRefused, exception.SocketErrorCode);
         Assert.IsTrue(socket.SafeHandle.IsClosed);
