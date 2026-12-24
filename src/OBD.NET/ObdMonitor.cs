@@ -12,7 +12,7 @@ namespace OBD.NET;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The values are read like with <see cref="ObdClient.QueryMany"/>. Other queries can be used at the same time and get their turn in between.
+/// The values are read like with <see cref="ObdClient.QueryMany(IEnumerable{Pid}, CancellationToken)"/>. Other queries can be used at the same time and get their turn in between.
 /// </para>
 /// <para>
 /// Temporary problems, for example if the car doesn't answer while the engine starts, don't stop the monitor. The readings are empty then and <see cref="ObdReadings.Exception"/> tells the reason.

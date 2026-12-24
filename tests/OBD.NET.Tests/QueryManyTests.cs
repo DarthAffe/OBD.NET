@@ -108,6 +108,17 @@ public class QueryManyTests
                 if (expected.HasValue)
                     AssertEqual(expected.Value, actual);
             }
+
+            // The same for a single ECU, which has to give the same values as if everyone was asked.
+            uint id = 0x7E8 + (uint)random.Next(ecus.Length);
+            readings = await client.QueryManyAsync(pids, new EcuAddress(id - 8));
+            foreach (Pid pid in pids)
+            {
+                Reading<object?>[] expected = await client.TryQueryAsync(pid) == null ? [] : [.. (await client.QueryAllAsync(pid)).Where(x => x.Ecu == id)];
+                Assert.AreEqual(expected.Length == 1, readings.TryGet(pid, out Reading<object?> actual), pid.Name);
+                if (expected.Length == 1)
+                    AssertEqual(expected[0], actual);
+            }
         }
 
         // Everything had to fit, so there was never a reason to check the adapter again.
@@ -185,6 +196,161 @@ public class QueryManyTests
         ObdReadings readings = client.QueryMany([Pids.IntakeManifoldAbsolutePressure, Pids.EngineSpeed]);
         Assert.AreEqual(510, readings.Get(Pids.IntakeManifoldAbsolutePressure).Value.Kilopascals, 1e-9);
         Assert.AreEqual(510, ((Pressure)readings.Get((Pid)Pids.IntakeManifoldAbsolutePressure).Value!).Kilopascals, 1e-9);
+    }
+
+    #endregion
+
+    #region Methods - Single ECU
+
+    [TestMethod]
+    [DataRow("6", 0x7E1U, 0x7E8U, 0x7E9U, "ATSH7E1", "ATSH7DF", false)]
+    [DataRow("8", 0x7E1U, 0x7E8U, 0x7E9U, "ATSH7E1", "ATSH7DF", true)]
+    [DataRow("7", 0x18DA18F1U, 0x18DAF110U, 0x18DAF118U, "ATSHDA18F1", "ATSHDB33F1", true)]
+    [DataRow("9", 0x18DA18F1U, 0x18DAF110U, 0x18DAF118U, "ATSHDA18F1", "ATSHDB33F1", false)]
+    [Timeout(Timeout, CooperativeCancellation = false)]
+    public async Task Asks_a_single_ecu(string protocol, uint request, uint engine, uint gearbox, string select, string reset, bool isAsync)
+    {
+        byte[] ids = [0x04, 0x05, 0x0B, 0x0C, 0x0D, 0x0F, 0x10, 0x11];
+        SimulatedEcu ecu = CreateEcu(gearbox, ids);
+        SimulatedAdapter adapter = CreateAdapter(CreateEcu(engine, ids), ecu);
+        adapter.Protocol = protocol;
+        adapter.RespondTo(select[4..], "221940", $"{gearbox:X}0462194005");
+        using ObdClient client = ObdClient.Connect(adapter);
+        int count = adapter.Commands.Count;
+
+        EcuAddress target = new(request);
+        ObdCommand<byte> own = new(0x22, [0x19, 0x40], "Own", 1, d => d[0], target);
+        Pid[] pids = [.. ids.Select(GetPid)];
+        for (int i = 0; i < 3; i++)
+        {
+            ObdReadings readings = await QueryMany(client, pids, target, isAsync);
+            foreach (Pid pid in pids)
+                AssertEqual(new Reading<object?>(((IObdDecoder<object?>)pid).Decode(ecu.Values[pid.Id], default), gearbox), readings.Get(pid));
+
+            Assert.AreEqual(5, client.Query(own).Value);
+        }
+
+        // The address is only selected once, and the number of lines is learned.
+        Assert.AreEqual($"{select} 0104050B0C0D0F 011011 221940 0104050B0C0D0F 011011 221940 0104050B0C0D0F3 0110111 2219401", string.Join(' ', adapter.Commands.Skip(count)));
+
+        // Without an ECU all of them are asked again.
+        Assert.AreEqual(engine, (await QueryMany(client, pids, null, isAsync)).Get(Pids.EngineSpeed).Ecu);
+        Assert.AreEqual($"{reset} 0104050B0C0D0F 011011", string.Join(' ', adapter.Commands.TakeLast(3)));
+    }
+
+    [TestMethod]
+    [Timeout(Timeout, CooperativeCancellation = false)]
+    public void Only_asks_for_pids_of_the_ecu()
+    {
+        SimulatedAdapter adapter = CreateAdapter(CreateEcu(0x7E8, 0x0C, 0x0D, 0x1D), CreateEcu(0x7E9, 0x05, 0x06, 0x07, 0x0D, 0xA4));
+        using ObdClient client = ObdClient.Connect(adapter);
+        EcuAddress gearbox = new(0x7E1);
+        int count = adapter.Commands.Count;
+
+        // Asking for the other ones again and again would cost a request each time.
+        for (int i = 0; i < 2; i++)
+        {
+            ObdReadings readings = client.QueryMany([Pids.EngineSpeed, Pids.VehicleSpeed, Pids.EngineCoolantTemperature], gearbox);
+            Assert.HasCount(3, readings.Pids);
+            Assert.IsFalse(readings.TryGet(Pids.EngineSpeed, out _));
+            Assert.AreEqual(0x7E9U, readings.Get(Pids.VehicleSpeed).Ecu);
+        }
+
+        Assert.AreEqual("ATSH7E1 01050D 01050D", string.Join(' ', adapter.Commands.Skip(count)));
+
+        // The number of banks is the one of the car.
+        client.QueryMany([Pids.ShortTermFuelTrimBank1, Pids.LongTermFuelTrimBank1], gearbox);
+        Assert.AreEqual("0106 0107", string.Join(' ', adapter.Commands.TakeLast(2)));
+
+        // The remaining lists are read from all ECUs, but only once.
+        count = adapter.Commands.Count;
+        for (int i = 0; i < 2; i++)
+            Assert.AreEqual(0x7E9U, client.QueryMany([Pids.TransmissionGear, Pids.VehicleSpeed], gearbox).Get(Pids.TransmissionGear).Ecu);
+
+        Assert.IsFalse(client.QueryMany([Pids.TransmissionGear], new EcuAddress(0x7E0)).TryGet(Pids.TransmissionGear, out _));
+        Assert.AreEqual("ATSH7DF 0160 0180 01A0 ATSH7E1 010DA4 010DA4", string.Join(' ', adapter.Commands.Skip(count)));
+    }
+
+    [TestMethod]
+    [Timeout(Timeout, CooperativeCancellation = false)]
+    public void Remembers_for_each_ecu_if_it_can_combine()
+    {
+        SimulatedEcu gearbox = CreateEcu(0x7E9, 0x0C, 0x0D);
+        gearbox.AnswerCombined = _ => null;
+        SimulatedAdapter adapter = CreateAdapter(CreateEcu(0x7E8, 0x0C, 0x0D), gearbox);
+        using ObdClient client = ObdClient.Connect(adapter);
+        int count = adapter.Commands.Count;
+
+        for (int i = 0; i < 4; i++)
+            Assert.AreEqual(0x7E9U, client.QueryMany([Pids.EngineSpeed, Pids.VehicleSpeed], new EcuAddress(0x7E1)).Get(Pids.VehicleSpeed).Ecu);
+
+        Assert.AreEqual("ATSH7E1 010C0D 010C 010D 010C0D 010C 010D 010C0D 010C1 010D1 010C1 010D1", string.Join(' ', adapter.Commands.Skip(count)));
+
+        count = adapter.Commands.Count;
+        client.QueryMany([Pids.EngineSpeed, Pids.VehicleSpeed], new EcuAddress(0x7E0));
+        client.QueryMany([Pids.EngineSpeed, Pids.VehicleSpeed]);
+        Assert.AreEqual("ATSH7E0 010C0D ATSH7DF 010C0D", string.Join(' ', adapter.Commands.Skip(count)));
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    [Timeout(Timeout, CooperativeCancellation = false)]
+    public async Task Sends_nothing_if_the_ecu_has_no_pids(bool isAsync)
+    {
+        SimulatedAdapter adapter = CreateAdapter(CreateEcu(0x7E8, 0x0C, 0x0D));
+        using ObdClient client = ObdClient.Connect(adapter);
+        int count = adapter.Commands.Count;
+
+        // Not part of the OBD standard, or it has never answered.
+        foreach (EcuAddress target in (EcuAddress[])[new(0x710, 0x77A), new(0x7E1)])
+            Assert.IsFalse((await QueryMany(client, [Pids.EngineSpeed, Pids.VehicleSpeed], target, isAsync)).TryGet(Pids.EngineSpeed, out _));
+
+        // The protocol doesn't have such an address.
+        ObdException exception = await Assert.ThrowsExactlyAsync<ObdException>(() => QueryMany(client, [Pids.EngineSpeed], new EcuAddress(0x18DA10F1), isAsync));
+        Assert.AreEqual(ObdError.NoData, exception.Error);
+        Assert.Contains("18DA10F1", exception.Message);
+        Assert.AreEqual(count, adapter.Commands.Count);
+    }
+
+    [TestMethod]
+    [DataRow("1", 0xC410F1U, "41 6B", "C4 F1", "C4 F1", "ATSHC410F1 ATAL")]
+    [DataRow("2", 0x6C10F1U, "48 6B", "6C F1", "6C F1", "ATSH6C10F1 ATAL")]
+    [DataRow("5", 0x8210F1U, "86 F1", "84 F1", "83 F1", "ATSH8210F1 ATAL")]
+    [Timeout(Timeout, CooperativeCancellation = false)]
+    public void Asks_a_single_ecu_with_older_protocols(string protocol, uint request, string supported, string engineSpeed, string speed, string select)
+    {
+        bool isJ1850 = protocol != "5";
+        SimulatedAdapter adapter = new() { Protocol = protocol };
+        adapter.Respond("0100", AddChecksum($"{supported} 10 41 00 00 18 00 00", isJ1850));
+        adapter.RespondTo($"{request:X}", "010C", AddChecksum($"{engineSpeed} 10 41 0C 1A F8", isJ1850));
+        adapter.RespondTo($"{request:X}", "010D", AddChecksum($"{speed} 10 41 0D 32", isJ1850));
+        using ObdClient client = ObdClient.Connect(adapter);
+        int count = adapter.Commands.Count;
+
+        Assert.AreEqual(new Reading<Speed>(Speed.FromKilometersPerHour(50), 0x10), client.QueryMany([Pids.EngineSpeed, Pids.VehicleSpeed], new EcuAddress(request)).Get(Pids.VehicleSpeed));
+        Assert.AreEqual($"{select} 010C 010D", string.Join(' ', adapter.Commands.Skip(count)));
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    [Timeout(Timeout, CooperativeCancellation = false)]
+    public async Task Selects_the_ecu_again_after_a_restart_or_cancellation(bool isAsync)
+    {
+        SimulatedAdapter adapter = CreateAdapter(CreateEcu(0x7E8, 0x0C, 0x0D), CreateEcu(0x7E9, 0x0C, 0x0D));
+        using ObdClient client = ObdClient.Connect(adapter);
+        EcuAddress gearbox = new(0x7E1);
+        await QueryMany(client, [Pids.EngineSpeed, Pids.VehicleSpeed], gearbox, isAsync);
+
+        adapter.Restart(null);
+        Assert.AreEqual(0x7E9U, (await QueryMany(client, [Pids.EngineSpeed, Pids.VehicleSpeed], gearbox, isAsync)).Get(Pids.EngineSpeed).Ecu);
+        Assert.AreEqual("ATSH7E1 010C0D", string.Join(' ', adapter.Commands.TakeLast(2)));
+
+        adapter.Hold("010C0D");
+        using CancellationTokenSource source = new(20);
+        await Assert.ThrowsAsync<OperationCanceledException>(async () => _ = isAsync ? await client.QueryManyAsync([Pids.EngineSpeed, Pids.VehicleSpeed], gearbox, source.Token) : client.QueryMany([Pids.EngineSpeed, Pids.VehicleSpeed], gearbox, source.Token));
+        Assert.AreEqual(0x7E9U, (await QueryMany(client, [Pids.EngineSpeed], gearbox, isAsync)).Get(Pids.EngineSpeed).Ecu);
     }
 
     #endregion
@@ -370,6 +536,8 @@ public class QueryManyTests
     private static Pid GetPid(byte id) => Pids.All.Single(x => x.Id == id);
 
     private static async Task<ObdReadings> QueryMany(ObdClient client, IEnumerable<Pid> pids, bool isAsync) => isAsync ? await client.QueryManyAsync(pids) : client.QueryMany(pids);
+
+    private static async Task<ObdReadings> QueryMany(ObdClient client, IEnumerable<Pid> pids, EcuAddress? target, bool isAsync) => isAsync ? await client.QueryManyAsync(pids, target) : client.QueryMany(pids, target);
 
     private static void AssertEqual(Reading<object?> expected, Reading<object?> actual)
     {

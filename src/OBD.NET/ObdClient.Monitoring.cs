@@ -30,7 +30,7 @@ public sealed partial class ObdClient
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The values are read like with <see cref="QueryMany"/>. The next ones are only read when the loop asks for them, so they are always up to date, even if the loop is slow.
+    /// The values are read like with <see cref="QueryMany(IEnumerable{Pid}, CancellationToken)"/>. The next ones are only read when the loop asks for them, so they are always up to date, even if the loop is slow.
     /// Other queries can be used at the same time and get their turn in between.
     /// </para>
     /// <para>
@@ -95,7 +95,7 @@ public sealed partial class ObdClient
     {
         try
         {
-            return await QueryManyAsync(pids, isAsync, cancellationToken).ConfigureAwait(false);
+            return await QueryManyAsync(pids, null, isAsync, cancellationToken).ConfigureAwait(false);
         }
         catch (ObdException exception) when (exception.Error != ObdError.ConnectionLost)
         {

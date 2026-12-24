@@ -7,6 +7,7 @@ namespace OBD.NET.Tests.Simulation;
 /// <summary>
 /// An ECU of a car with CAN. It answers requests for one or several PIDs, and also knows which ones it supports.
 /// </summary>
+/// <param name="id">The ID it answers with, for example <c>0x7E8</c> or <c>0x18DAF110</c>.</param>
 internal sealed class SimulatedEcu(uint id)
 {
     #region Constants
@@ -35,6 +36,12 @@ internal sealed class SimulatedEcu(uint id)
     #endregion
 
     #region Methods
+
+    /// <summary>
+    /// Checks if a request is for this ECU.
+    /// </summary>
+    /// <param name="header">The header as it is given to the adapter, or <c>null</c> if the request is for all ECUs.</param>
+    public bool IsAddressedBy(string? header) => (header == null) || (header == (id <= 0x7FF ? $"{id - 8:X3}" : $"DA{id & 0xFF:X2}F1"));
 
     /// <summary>
     /// Returns the lines the adapter shows for the answer to a request.

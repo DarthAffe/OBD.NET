@@ -111,8 +111,8 @@ public sealed partial class ObdClient
     // Returns the bit that selects a sensor in a request, and the number cars with CAN use for the same sensor.
     private async ValueTask<List<(byte Sensor, byte MonitorId)>> ReadOxygenSensorsAsync(bool isAsync, CancellationToken cancellationToken)
     {
-        bool hasTwoBanks = _isSupported[Pids.OxygenSensorsPresent2Banks.Id];
-        if (!hasTwoBanks && !_isSupported[Pids.OxygenSensorsPresent4Banks.Id])
+        bool hasTwoBanks = _pidSupport.Contains(Pids.OxygenSensorsPresent2Banks.Id);
+        if (!hasTwoBanks && !_pidSupport.Contains(Pids.OxygenSensorsPresent4Banks.Id))
             return [];
 
         Pid pid = hasTwoBanks ? Pids.OxygenSensorsPresent2Banks : Pids.OxygenSensorsPresent4Banks;

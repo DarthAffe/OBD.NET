@@ -424,7 +424,7 @@ internal sealed class SimulatedAdapter : ObdConnection
         if ((command.Length == 0) || (command.Length % 2 == 1) || !command.All(char.IsAsciiHexDigit))
             return ["?"];
 
-        string[] answers = command.StartsWith("01", StringComparison.Ordinal) && (_header == null) ? [.. Ecus.SelectMany(x => x.Answer(Convert.FromHexString(command)[1..]))] : [];
+        string[] answers = command.StartsWith("01", StringComparison.Ordinal) ? [.. Ecus.Where(x => x.IsAddressedBy(_header)).SelectMany(x => x.Answer(Convert.FromHexString(command)[1..]))] : [];
         return answers.Length > 0 ? answers : ["NO DATA"];
     }
 

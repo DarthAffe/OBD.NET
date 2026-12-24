@@ -103,6 +103,13 @@ This includes PIDs the library doesn't know. Their value is a list of the receiv
 
 A car has several ECUs, for example for the engine and the transmission. `Query` returns the answer of the first one, which usually is the engine. `QueryAll` returns the answers of all of them, and `Reading.Ecu` tells which one it was.
 
+`QueryMany` can also ask a single ECU. This is faster if you also read [own commands](#own-pids-and-commands) from the same ECU, because the adapter doesn't have to change the address each time:
+
+```csharp
+EcuAddress engine = new(0x7E0);                                                 // depends on the car
+ObdReadings readings = client.QueryMany([Pids.EngineSpeed, Pids.VehicleSpeed], engine);
+```
+
 ## Live values
 `MonitorAsync` reads values again and again:
 

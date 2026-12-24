@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using Microsoft.Extensions.Logging;
 using OBD.NET.Commands;
 using OBD.NET.Protocol;
@@ -8,7 +9,7 @@ using OBD.NET.Protocol;
 namespace OBD.NET;
 
 /// <summary>
-/// Contains the values of several PIDs that were read together with <see cref="ObdClient.QueryMany"/> or by monitoring them.
+/// Contains the values of several PIDs that were read together with <see cref="ObdClient.QueryMany(IEnumerable{Pid}, CancellationToken)"/> or by monitoring them.
 /// </summary>
 /// <example>
 /// <code>
@@ -33,7 +34,7 @@ public sealed class ObdReadings
     public IReadOnlyList<Pid> Pids { get; }
 
     /// <summary>
-    /// Gets the problem that has kept all values from being read, or <c>null</c> if there was none. This only happens while monitoring, because <see cref="ObdClient.QueryMany"/> throws it.
+    /// Gets the problem that has kept all values from being read, or <c>null</c> if there was none. This only happens while monitoring, because <see cref="ObdClient.QueryMany(IEnumerable{Pid}, CancellationToken)"/> throws it.
     /// </summary>
     public ObdException? Exception { get; }
 

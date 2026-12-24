@@ -65,7 +65,7 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
     /// </remarks>
     public const string MeterName = "OBD.NET";
 
-    private const int PidCount = 0x100;
+    private const int PidCount = PidSupport.PidCount;
     private const int PidsPerBlock = 0x20;
 
     private const byte ManufacturerDataService = 0x22;
@@ -93,7 +93,8 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
 
     // Protects everything below. It is held for the whole duration of a request, including setting up the adapter.
     private readonly TurnQueue _turn = new();
-    private readonly bool[] _isSupported = new bool[PidCount];
+    private readonly PidSupport _pidSupport = new();
+    private readonly Dictionary<uint, PidSupport> _ecuPidSupport = [];
     private int _nextSupportedBlock;
     private Pid[]? _supportedPids;
     private SensorScale _scale;
@@ -212,7 +213,7 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
 
     private async ValueTask<T?> ReadMaximumAsync<T>(Pid<T> pid, bool isAsync, CancellationToken cancellationToken)
     {
-        if (!_isSupported[pid.Id])
+        if (!_pidSupport.Contains(pid.Id))
             return default;
 
         IReadOnlyList<EcuMessage> answers = await ReadIfAvailableAsync(pid, isAsync, cancellationToken).ConfigureAwait(false);
@@ -331,14 +332,14 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
     private async ValueTask<Pid[]> ReadAllSupportedPidsAsync(bool isAsync, CancellationToken cancellationToken)
     {
         await ReadSupportedPidsAsync(PidCount - 1, isAsync, cancellationToken).ConfigureAwait(false);
-        return GetPids(Enumerable.Range(0, PidCount).Where(id => _isSupported[id] && (id % PidsPerBlock != 0)).Select(id => (byte)id));
+        return GetPids(Enumerable.Range(0, PidCount).Where(id => _pidSupport.Contains(id) && (id % PidsPerBlock != 0)).Select(id => (byte)id));
     }
 
     // Reads the lists up to the one that contains the given PID.
     private async ValueTask ReadSupportedPidsAsync(int lastId, bool isAsync, CancellationToken cancellationToken)
     {
         // Each list tells if there is another one.
-        while ((_nextSupportedBlock < lastId) && ((_nextSupportedBlock == 0) || _isSupported[_nextSupportedBlock]))
+        while ((_nextSupportedBlock < lastId) && ((_nextSupportedBlock == 0) || _pidSupport.Contains(_nextSupportedBlock)))
             AddSupportedPids(await ReadIfAvailableAsync(GetSupportedPidsBlock(_nextSupportedBlock), isAsync, cancellationToken).ConfigureAwait(false));
     }
 
@@ -346,10 +347,25 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
     {
         Pid<IReadOnlyList<byte>> block = GetSupportedPidsBlock(_nextSupportedBlock);
         foreach (EcuMessage answer in answers)
+        {
+            PidSupport ecu = GetPidSupport(answer.Ecu);
             foreach (byte id in Decode<IReadOnlyList<byte>>(answer, block, block, default, _logger).Value)
-                _isSupported[id] = true;
+            {
+                _pidSupport.Add(id);
+                ecu.Add(id);
+            }
+        }
 
         _nextSupportedBlock += PidsPerBlock;
+    }
+
+    // Creates an empty list for ECUs that have not answered.
+    private PidSupport GetPidSupport(uint ecu)
+    {
+        if (!_ecuPidSupport.TryGetValue(ecu, out PidSupport? result))
+            _ecuPidSupport[ecu] = result = new PidSupport();
+
+        return result;
     }
 
     private Pid[] GetPids(IEnumerable<byte> ids)
@@ -650,14 +666,19 @@ public sealed partial class ObdClient : IDisposable, IAsyncDisposable
 
     #region Methods - Addressing
 
+    private void CheckTarget(EcuAddress? target)
+    {
+        if (target?.IsUsableWith(Protocol) == false)
+            throw new ObdException(ObdError.NoData, $"The car can't have an ECU with the address {target}, because it uses the protocol {Protocol}.");
+    }
+
     // Tells the adapter which ECU the next request is for. Nothing is sent if this hasn't changed. Returns false if the adapter has restarted.
     private async ValueTask<bool> TrySelectEcuAsync(EcuAddress? target, bool isAsync, CancellationToken cancellationToken)
     {
         if (_target == target)
             return true;
 
-        if (target?.IsUsableWith(Protocol) == false)
-            throw new ObdException(ObdError.NoData, $"The car can't have an ECU with the address {target}, because it uses the protocol {Protocol}.");
+        CheckTarget(target);
 
         // If anything goes wrong or is cancelled, nobody knows which settings the adapter uses. A normal request would then reach the wrong ECU.
         _needsSetup = true;
