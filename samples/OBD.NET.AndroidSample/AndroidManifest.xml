@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+  <!-- Android 12 and newer: the app also has to ask the user for this one while it is running. -->
+  <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+
+  <!-- Android 11 and older. -->
+  <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+
+  <uses-feature android:name="android.hardware.bluetooth" android:required="true" />
+
+  <application android:label="OBD.NET sample" android:allowBackup="false" />
+
+</manifest>

@@ -1,11 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
+  <Import Project="..\..\Android.props" />
+
   <PropertyGroup>
     <!-- Never add a plain net11.0 here: NuGet would prefer it over the builds for the single platforms, so .NET 11 apps would lose the support for them. -->
     <TargetFrameworks>net10.0</TargetFrameworks>
 
-    <!-- The build for Android needs the Android workload of .NET. Without it, only the other systems are built. Set this to true or false to decide it yourself. -->
-    <BuildAndroid Condition="('$(BuildAndroid)' == '') and (Exists('$(NetCoreTargetingPackRoot)/Microsoft.Android.Sdk.Windows') or Exists('$(NetCoreTargetingPackRoot)/Microsoft.Android.Sdk.Linux') or Exists('$(NetCoreTargetingPackRoot)/Microsoft.Android.Sdk.Darwin'))">true</BuildAndroid>
     <TargetFrameworks Condition="'$(BuildAndroid)' == 'true'">$(TargetFrameworks);net10.0-android</TargetFrameworks>
 
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>

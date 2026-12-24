@@ -1,11 +1,15 @@
 <Solution>
   <Folder Name="/Solution Items/">
     <File Path=".editorconfig" />
+    <File Path="Android.props" />
     <File Path="Directory.Build.props" />
     <File Path="LICENSE" />
     <File Path="README.md" />
   </Folder>
   <Folder Name="/samples/">
+    <Project Path="samples/OBD.NET.AndroidSample/OBD.NET.AndroidSample.csproj">
+      <Deploy />
+    </Project>
     <Project Path="samples/OBD.NET.ConsoleSample/OBD.NET.ConsoleSample.csproj" />
   </Folder>
   <Folder Name="/src/">

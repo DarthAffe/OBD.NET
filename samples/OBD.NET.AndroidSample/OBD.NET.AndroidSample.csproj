@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <Import Project="..\..\Android.props" />
+
+  <PropertyGroup>
+    <TargetFramework>net11.0-android</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+
+    <ApplicationId>net.obd.androidsample</ApplicationId>
+    <ApplicationVersion>1</ApplicationVersion>
+    <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
+    <SupportedOSPlatformVersion>24</SupportedOSPlatformVersion>
+  </PropertyGroup>
+
+  <!-- Without the Android workload this is an empty library, so that the rest of the solution still builds. -->
+  <PropertyGroup Condition="'$(BuildAndroid)' != 'true'">
+    <TargetFramework>net11.0</TargetFramework>
+    <OutputType>Library</OutputType>
+    <SupportedOSPlatformVersion></SupportedOSPlatformVersion>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(BuildAndroid)' == 'true'">
+    <Compile Include="..\OBD.NET.ConsoleSample\FileLogger.cs" Link="FileLogger.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\OBD.NET.Bluetooth\OBD.NET.Bluetooth.csproj" />
+  </ItemGroup>
+
+</Project>

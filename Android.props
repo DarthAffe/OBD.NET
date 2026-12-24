@@ -1,0 +1,8 @@
+<Project>
+
+  <!-- Everything for Android needs the Android workload of .NET. Without it, only the other systems are built. Set this to true or false to decide it yourself. -->
+  <PropertyGroup>
+    <BuildAndroid Condition="('$(BuildAndroid)' == '') and (Exists('$(NetCoreTargetingPackRoot)/Microsoft.Android.Sdk.Windows') or Exists('$(NetCoreTargetingPackRoot)/Microsoft.Android.Sdk.Linux') or Exists('$(NetCoreTargetingPackRoot)/Microsoft.Android.Sdk.Darwin'))">true</BuildAndroid>
+  </PropertyGroup>
+
+</Project>
